@@ -1,0 +1,10 @@
+{
+  "name": "surveyor",
+  "version": "1.0.0",
+  "title": "Surveyor",
+  "author": "Tekin Ozbek",
+  "homepage": "https://github.com/tekinozbek/surveyor",
+  "description": "Plan mining outposts for ore and oil. Select a patch, pick a layout, and let your robots build it.",
+  "factorio_version": "2.1",
+  "dependencies": ["base >= 2.1", "? space-age"]
+}

@@ -1,0 +1,21 @@
+---------------------------------------------------------------------------------------------------
+Version: 1.0.0
+Date: 2026-12-23
+  Features:
+    - Plan a mining outpost by dragging over an ore patch, and see it on the map before it is built.
+    - Choose the drill, belt and power pole, one of six layouts, a goal, and which way the belts go.
+    - The Auto layout mixes patterns to get the most out of the patch, with few belts.
+    - No belt ends where you can't carry it on out of the patch. On an island, the tile after the
+      end of each belt is free.
+    - With the goal Fewest drills, the Auto layout still reaches all the ore it can.
+    - Belts and drills go around water, cliffs and buildings.
+    - Mine one ore, or mix all the ores that you selected.
+    - Ore that needs a fluid gets pipes to all drills that mine it.
+    - Plan oil fields with pumpjacks, pipes and power poles, and beacons if you want.
+    - Get a note about oil wells close by that you missed, with a button to add them.
+    - Pick the modules for drills, pumpjacks and beacons, or leave the slots empty.
+    - New belts and pipes stay apart from the ones you already have.
+    - Build over an old outpost, and see what will be taken down before you approve.
+    - The menu shows the output, how full the belts are, and how much ore is missed.
+    - Ore that no drill reaches has a red shade in the preview.
+    - Copy a patch as text to report a problem, with the button in the menu or /surveyor-export.

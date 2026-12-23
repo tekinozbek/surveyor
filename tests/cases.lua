@@ -1,0 +1,972 @@
+-- Everything tests/run.lua checks about the planner, as a list of cases. A case has a name, a
+-- `run` that returns what is wrong or nil, and `quick` if the quick set has it.
+
+local layout = require("planner.layout")
+local wells = require("planner.wells")
+local support = require("tests.support")
+local real_patches = require("tests.patches")
+
+local cases = {}
+
+local function add(name, quick, run) cases[#cases + 1] = { name = name, quick = quick, run = run } end
+
+-- A check the quick set always has.
+local function test(name, run) add(name, true, run) end
+
+-- The same check for many seeds. The quick set only has the first few.
+local function test_seeds(name, count, quick_count, run)
+  for seed = 1, count do add(name .. ", seed " .. seed, seed <= quick_count, function() return run(seed) end) end
+end
+
+local function sorted_keys(map)
+  local keys = {}
+  for key in pairs(map) do keys[#keys + 1] = key end
+  table.sort(keys)
+  return keys
+end
+
+local function request(changes)
+  local base = {
+    resources = support.patch(function(x, y) return support.disc(x, y, 12) end),
+    drill = support.drills.electric, belt = support.belts.yellow, pole = support.poles.medium,
+    direction = "east",
+  }
+  for key, value in pairs(changes or {}) do base[key] = value end
+  return base
+end
+
+-- Returns what is wrong with any of the plans, or nil. "no-layout" is only accepted where the
+-- caller allows it.
+local function check_all(asked, may_fail)
+  local result, problem = layout.plan(asked)
+  if not result then
+    if may_fail and problem == "no-layout" then return nil end
+    return "planner gave up: " .. tostring(problem)
+  end
+  for _, plan in ipairs(result.plans) do
+    local fault = support.fault(asked, plan)
+    if fault then return plan.style .. ": " .. fault .. "\n" .. support.draw(plan) end
+  end
+end
+
+local patches = support.patches()
+local obstacles = support.scattered_obstacles(3, 0.02)
+local DIRECTIONS = { "north", "east", "south", "west" }
+
+local OPTIONS = {
+  { name = "patch", values = sorted_keys(patches) },
+  { name = "drill", values = sorted_keys(support.drills) },
+  { name = "belt", values = sorted_keys(support.belts) },
+  { name = "pole", values = sorted_keys(support.poles) },
+  { name = "goal", values = { "default", "output", "economy" } },
+  { name = "ground", values = { "clear", "obstacles" } },
+  { name = "ore", values = { "dry", "acid" } },
+  { name = "direction", values = DIRECTIONS },
+}
+
+local function name_of(choice)
+  local parts = {}
+  for i, option in ipairs(OPTIONS) do parts[i] = choice[option.name] end
+  return table.concat(parts, " / ")
+end
+
+-- Burner drills can't take a fluid, and poles don't matter to them.
+local function makes_sense(choice)
+  return choice.drill ~= "burner" or choice.ore == "dry" and choice.pole == "medium"
+end
+
+-- Every combination of options, but each in one direction only: the planner turns a patch to
+-- face the same way before it does anything else, and "turning a patch" below checks that.
+-- The directions take turns, so all of them still come up with everything.
+local function list_combinations()
+  local list = { {} }
+  for _, option in ipairs(OPTIONS) do
+    if option.name ~= "direction" then
+      local longer = {}
+      for _, choice in ipairs(list) do
+        for _, value in ipairs(option.values) do
+          local copy = { [option.name] = value }
+          for key, other in pairs(choice) do copy[key] = other end
+          longer[#longer + 1] = copy
+        end
+      end
+      list = longer
+    end
+  end
+  local kept, random = {}, support.noise(1)
+  for _, choice in ipairs(list) do
+    if makes_sense(choice) then
+      choice.direction = DIRECTIONS[math.floor(random() * 4) + 1]
+      kept[#kept + 1] = choice
+    end
+  end
+  return kept
+end
+
+-- Marks combinations until every two options that can go together do so in at least one.
+local function mark_pairs(list)
+  local function pairs_of(choice)
+    local keys = {}
+    for i = 1, #OPTIONS do
+      for j = i + 1, #OPTIONS do
+        local a, b = OPTIONS[i].name, OPTIONS[j].name
+        keys[#keys + 1] = a .. "=" .. choice[a] .. "," .. b .. "=" .. choice[b]
+      end
+    end
+    return keys
+  end
+  local missing, keys_of = {}, {}
+  for i, choice in ipairs(list) do
+    keys_of[i] = pairs_of(choice)
+    for _, key in ipairs(keys_of[i]) do missing[key] = true end
+  end
+  while next(missing) do
+    local best, best_count = nil, 0
+    for i, keys in ipairs(keys_of) do
+      local count = 0
+      for _, key in ipairs(keys) do if missing[key] then count = count + 1 end end
+      if count > best_count then best, best_count = i, count end
+    end
+    list[best].is_quick = true
+    for _, key in ipairs(keys_of[best]) do missing[key] = nil end
+  end
+end
+
+-- Combinations that a change once broke while the rest of the quick set was fine.
+local ONCE_BROKEN = {
+  ["islands / big / yellow / big / output / obstacles / dry / south"] = true, -- a pole right after an exit
+}
+
+local combinations = list_combinations()
+mark_pairs(combinations)
+for _, choice in ipairs(combinations) do
+  add(name_of(choice), choice.is_quick or ONCE_BROKEN[name_of(choice)], function()
+    local is_blocked = choice.ground == "obstacles"
+    return check_all(request({
+      resources = patches[choice.patch], drill = support.drills[choice.drill], belt = support.belts[choice.belt],
+      pole = support.poles[choice.pole], direction = choice.direction, goal = choice.goal,
+      blocked = is_blocked and obstacles or nil, pipe = choice.ore == "acid" and support.pipe or nil,
+      limit_to_belt = choice.goal == "output",
+    }), is_blocked)
+  end)
+end
+
+-- Obstacles make the planner lead belts around, under and into each other, which is where most
+-- can go wrong. Each seed picks its own options.
+test_seeds("belts find their way between obstacles", 120, 24, function(seed)
+  local random = support.noise(seed * 13)
+  local function pick(list) return list[math.floor(random() * #list) + 1] end
+  local pole_name = pick(sorted_keys(support.poles))
+  return check_all(request({
+    resources = patches[pick({ "crescent", "holes", "islands", "ragged", "ring" })],
+    drill = support.drills[pick({ "electric", "big" })], belt = support.belts[pick(sorted_keys(support.belts))],
+    pole = support.poles[pole_name], direction = pick(DIRECTIONS), goal = pick({ "default", "output" }),
+    style = pick(layout.styles), limit_to_belt = random() < 0.5,
+    blocked = support.scattered_obstacles(seed * 7, pick({ 0.02, 0.04, 0.08 })),
+  }), true)
+end)
+
+-- Turns tiles a quarter clockwise, `times` times.
+local function turn(tiles, times)
+  for _ = 1, times do
+    local turned = {}
+    for i, tile in ipairs(tiles) do
+      turned[i] = { x = -tile.y - 1, y = tile.x, name = tile.name, amount = tile.amount }
+    end
+    tiles = turned
+  end
+  return tiles
+end
+
+for _, patch_name in ipairs({ "ragged", "crescent" }) do
+  for _, drill_name in ipairs(sorted_keys(support.drills)) do
+    for _, pipe in ipairs(drill_name == "burner" and { false } or { false, support.pipe }) do
+      local name = "turning a patch turns its plan: " .. patch_name .. " / " .. drill_name .. (pipe and " / acid" or "")
+      add(name, patch_name == "ragged", function()
+        local first
+        for times, direction in ipairs({ "east", "south", "west", "north" }) do
+          local asked = request({
+            resources = turn(patches[patch_name], times - 1), blocked = turn(obstacles, times - 1),
+            drill = support.drills[drill_name], pipe = pipe or nil, direction = direction,
+          })
+          local fault = check_all(asked)
+          if fault then return direction .. ": " .. fault end
+          local stats = layout.plan(asked).best.stats
+          local now = table.concat({ stats.drills, stats.belts, stats.poles, stats.output, stats.ore_tiles }, " ")
+          first = first or now
+          if now ~= first then return direction .. " gives " .. now .. ", but east " .. first end
+        end
+      end)
+    end
+  end
+end
+
+test_seeds("acid pipes work without underground pipes, and in dense obstacles", 8, 1, function(seed)
+  local flat = { name = "pipe" }
+  for _, style in ipairs(layout.styles) do
+    local fault = check_all(request({ style = style, pipe = flat, blocked = support.scattered_obstacles(seed, 0.01) }), true)
+      or check_all(request({ style = style, pipe = support.pipe, blocked = support.scattered_obstacles(seed, 0.08) }), true)
+    if fault then return fault end
+  end
+end)
+
+-- Wells at random places that leave room for a pumpjack each.
+local function field(seed, count)
+  local random, list = support.noise(seed), {}
+  local side = math.ceil(math.sqrt(count) * 9)
+  while #list < count do
+    local x, y, is_free = math.floor(random() * side) + 0.5, math.floor(random() * side) + 0.5, true
+    for _, other in ipairs(list) do
+      if math.abs(other.x - x) < 3 and math.abs(other.y - y) < 3 then is_free = false end
+    end
+    if is_free then list[#list + 1] = { x = x, y = y, rate = 1 + 10 * random() } end
+  end
+  return list
+end
+
+local function field_request(seed, count, changes)
+  local base = { wells = field(seed, count), jack = support.jack, pipe = support.pipe, pole = support.poles.medium }
+  for key, value in pairs(changes or {}) do base[key] = value end
+  return base
+end
+
+-- routed: the pipes of an earlier result for the same wells, if there is one.
+local function plan_field(asked, routed)
+  local job, problem = wells.start(asked, routed)
+  if not job then return nil, problem end
+  while not wells.step(job, 1e6) do end
+  return wells.result(job)
+end
+
+for seed = 1, 6 do
+  for _, count in ipairs({ 1, 2, 3, 8, 20 }) do
+    add("a field of wells gets sound pipes and poles, " .. count .. " wells, seed " .. seed, seed == 1 and count < 20, function()
+      for _, changes in ipairs({ {}, { pipe = { name = "pipe" } }, { blocked = support.scattered_obstacles(seed, 0.03) } }) do
+        local routed -- the pipes, which are the same for every pole
+        for _, pole_name in ipairs(sorted_keys(support.poles)) do
+          changes.pole = support.poles[pole_name]
+          local asked = field_request(seed * 31 + count, count, changes)
+          local result, problem = plan_field(asked, routed)
+          if result then
+            routed = result.routed
+            local fault = support.wells_fault(asked, result.best)
+            if fault then return pole_name .. ": " .. fault .. "\n" .. support.draw(result.best) end
+            if not changes.blocked and result.best.stats.drills < count then return pole_name .. ": a well is left out" end
+          elseif not changes.blocked then
+            return pole_name .. ": " .. problem
+          end
+        end
+      end
+    end)
+  end
+end
+
+add("a change while the pipes are worked out doesn't start them again", true, function()
+  local slow = field_request(5, 12)
+  local fast = field_request(5, 12)
+  fast.jack = { strength = 2 }
+  for name, value in pairs(support.jack) do fast.jack[name] = fast.jack[name] or value end
+  local expected = wells.plan(fast).best
+  local function steps(job)
+    local count = 0
+    repeat count = count + 1 until wells.step(job, 1)
+    return count
+  end
+  local total = steps((wells.start(fast)))
+  for _, share in ipairs({ 0.1, 0.5, 0.95 }) do
+    local before = wells.start(slow)
+    for _ = 1, math.floor(total * share) do wells.step(before, 1) end
+    local job = wells.start(fast, nil, before)
+    local count = steps(job)
+    if count > total * (1.02 - share) + 2 then return "it takes " .. count .. " of " .. total .. " steps after " .. share end
+    local plan = wells.result(job).best
+    if support.draw(plan) ~= support.draw(expected) then return "the plan is different" end
+    if math.abs(plan.stats.output - expected.stats.output) > 1e-6 then return "the output is for the old speed" end
+  end
+end)
+
+add("a well that one pole can't reach comes back with a better pole", true, function()
+  -- Rock around the second well, with only a way for the pipe, which fills it.
+  local blocked = {}
+  for y = -7, 7 do
+    for x = -7, 7 do
+      local is_open = math.abs(x) <= 1 and math.abs(y) <= 1 or x == 1 and y < 0
+      if not is_open then blocked[#blocked + 1] = { x = x + 30, y = y } end
+    end
+  end
+  local asked = {
+    wells = { { x = 0.5, y = 0.5, rate = 10 }, { x = 30.5, y = 0.5, rate = 10 } }, blocked = blocked,
+    jack = support.jack, pipe = { name = "pipe" }, pole = support.poles.small,
+  }
+  local first, problem = plan_field(asked)
+  if not first then return problem end
+  local stats = first.best.stats
+  if stats.drills ~= 1 or stats.without_power ~= 1 then return "the test well has power" end
+  local again = plan_field(asked, first.routed)
+  if again.best.stats.without_power ~= 1 then return "reusing the pipes forgets the reason" end
+  asked.pole = support.poles.substation
+  stats = plan_field(asked, first.routed).best.stats
+  if stats.drills ~= 2 or stats.without_power ~= 0 then return "the well stays left out" end
+end)
+
+for seed = 1, 4 do
+  for _, count in ipairs({ 1, 2, 7, 16 }) do
+    add("beacons speed up pumpjacks, and get power, " .. count .. " wells, seed " .. seed, seed == 1 and count < 16, function()
+      local routed = {} -- the pipes, with and without obstacles
+      for _, pole_name in ipairs(sorted_keys(support.poles)) do
+        for ground, blocked in ipairs({ false, support.scattered_obstacles(seed, 0.03) }) do
+          local last = 0
+          for _, each in ipairs({ 1, 2, 4, false }) do
+            local asked = field_request(seed * 17 + count, count, {
+              pole = support.poles[pole_name], beacon = support.beacon, beacons_each = each or nil, blocked = blocked or nil,
+            })
+            local result, problem = plan_field(asked, routed[ground])
+            local name = pole_name .. ", " .. (each or "most")
+            if not result and not blocked then return name .. ": " .. problem end
+            if result then
+              local fault = support.wells_fault(asked, result.best)
+              if fault then return name .. ": " .. fault .. "\n" .. support.draw(result.best) end
+              local output = result.best.stats.output
+              if output < last * 0.97 then return name .. ": more beacons, but only " .. output .. " after " .. last end
+              if not blocked and pole_name == "medium" and each == 2
+                and support.draw(wells.plan(asked).best) ~= support.draw(result.best) then
+                return name .. ": reusing the pipes changes the plan"
+              end
+              last, routed[ground] = output, result.routed
+            end
+          end
+        end
+      end
+    end)
+  end
+end
+
+test("beacons that only save energy still reach every pumpjack", function()
+  local saver = { useful_count = 1, speed = 0, modules = {} }
+  for key, value in pairs(support.beacon) do saver[key] = saver[key] or value end
+  local routed, last = nil, nil
+  for _, each in ipairs({ 1, 2, 4, false }) do
+    local asked = field_request(2, 6, { beacon = saver, beacons_each = each or nil })
+    local job = wells.start(asked, routed)
+    while not wells.step(job, 1e6) do end
+    local result = wells.result(job)
+    routed = result.routed
+    local fault = support.wells_fault(asked, result.best)
+    if fault then return fault end
+    local stats = result.best.stats
+    if stats.beacons == 0 or stats.short_of_beacons > 0 then return "not every pumpjack has " .. tostring(each) end
+    if not each and stats.beacons ~= last then return "beacons that don't help: " .. stats.beacons end
+    if each == 1 then last = stats.beacons end
+  end
+end)
+
+test("beacons can power up pumpjacks that need no power themselves", function()
+  local jack = { name = "pumpjack", size = 3, electric = false, can_mirror = true, fluid_ports = support.jack.fluid_ports }
+  local asked = field_request(4, 5, { jack = jack, beacon = support.beacon, beacons_each = 1 })
+  local best = wells.plan(asked).best
+  if best.stats.beacons == 0 or best.stats.poles == 0 then return "no beacons or no poles" end
+  return support.wells_fault(asked, best)
+end)
+
+test("pipes for wells use few pieces", function()
+  -- Four wells around a middle: each needs one underground pair to a shared pipe at most.
+  local list = {}
+  for i, spot in ipairs({ { 0, -10 }, { 10, 0 }, { 0, 10 }, { -10, 0 } }) do
+    list[i] = { x = spot[1] + 0.5, y = spot[2] + 0.5, rate = 10 }
+  end
+  local stats = wells.plan(field_request(1, 1, { wells = list })).best.stats
+  if stats.pipes > 9 then return stats.pipes .. " pieces" end
+end)
+
+test("a field gives the same plan every time, a step at a time", function()
+  local job, last = wells.start(field_request(5, 10)), 0
+  while not wells.step(job, 1) do
+    local now = wells.progress(job)
+    if now < last or now > 1 then return "progress went from " .. last .. " to " .. now end
+    last = now
+  end
+  if support.draw(wells.result(job).best) ~= support.draw(wells.plan(field_request(5, 10)).best) then return "plans differ" end
+end)
+
+test_seeds("dense obstacles never crash or give an unsound plan", 25, 2, function(seed)
+  for _, share in ipairs({ 0.05, 0.12, 0.3 }) do
+    for _, style in ipairs({ "compact", "standard", "sparse" }) do
+      local fault = check_all(request({ blocked = support.scattered_obstacles(seed, share), style = style }), true)
+      if fault then return "share " .. share .. ": " .. fault end
+    end
+  end
+end)
+
+-- Belts and pipes that were there before, at random places outside of `keep_free`. Some run on
+-- the surface, others are ends of underground ones, alone or in pairs.
+local function scattered_lines(random, count, kinds, distance, keep_free)
+  local list, used = {}, {}
+  local function add_piece(kind, x, y, direction)
+    local id = x .. "," .. y
+    if used[id] or keep_free and keep_free(x, y) then return end
+    used[id] = true
+    list[#list + 1] = { kind = kind, x = x, y = y, direction = direction }
+  end
+  for _ = 1, count do
+    local x, y = math.floor(random() * 44) - 22, math.floor(random() * 44) - 22
+    local direction, kind = math.floor(random() * 4) * 4, kinds[math.floor(random() * #kinds) + 1]
+    local dx, dy = direction == 4 and 1 or direction == 12 and -1 or 0, direction == 8 and 1 or direction == 0 and -1 or 0
+    local length = 1 + math.floor(random() * (distance - 1))
+    if kind == "tunnel" or kind == "pipe-tunnel" then
+      add_piece(kind == "tunnel" and "tunnel-in" or kind, x, y, kind == "tunnel" and direction or (direction + 8) % 16)
+      if random() < 0.7 then
+        add_piece(kind == "tunnel" and "tunnel-out" or kind, x + dx * length, y + dy * length, direction)
+      end
+    else
+      for i = 0, length - 1 do add_piece(kind, x + dx * i, y + dy * i, direction) end
+    end
+  end
+  return list
+end
+
+test_seeds("belts and pipes stay apart from the ones that were there", 80, 16, function(seed)
+  local random = support.noise(seed * 29)
+  local function pick(list) return list[math.floor(random() * #list) + 1] end
+  local belt, pipe = support.belts[pick(sorted_keys(support.belts))], random() < 0.5 and support.pipe or nil
+  local there = scattered_lines(random, pick({ 4, 10, 25 }), { "belt", "tunnel", "pipe", "pipe-tunnel" }, belt.underground_distance)
+  local list, blocked = support.existing(there, belt, support.pipe)
+  local asked = request({
+    resources = patches[pick({ "crescent", "round", "ragged", "ring" })], drill = support.drills[pick({ "electric", "big" })],
+    belt = belt, pipe = pipe, pole = support.poles[pick(sorted_keys(support.poles))], direction = pick(DIRECTIONS),
+    goal = pick({ "default", "output" }), blocked = blocked, existing = list,
+  })
+  local result, problem = layout.plan(asked)
+  if not result then return problem ~= "no-layout" and problem or nil end
+  for _, plan in ipairs(result.plans) do
+    local fault = support.fault(asked, plan, there)
+    if fault then return plan.style .. ": " .. fault .. "\n" .. support.draw(plan) end
+  end
+end)
+
+test_seeds("pipes for wells stay apart from the ones that were there", 60, 12, function(seed)
+  local random = support.noise(seed * 41)
+  local asked = field_request(seed, 1 + seed % 9)
+  for _, well in ipairs(asked.wells) do well.x, well.y = well.x - 12, well.y - 12 end
+  local there = scattered_lines(random, 5 + seed % 12, { "pipe", "pipe-tunnel" }, 10, function(x, y)
+    for _, well in ipairs(asked.wells) do
+      if math.abs(well.x - x - 0.5) < 2 and math.abs(well.y - y - 0.5) < 2 then return true end
+    end
+  end)
+  asked.existing, asked.blocked = support.existing(there, nil, support.pipe)
+  local result, problem = plan_field(asked)
+  if not result then return problem ~= "no-layout" and problem or nil end
+  local fault = support.wells_fault(asked, result.best, there)
+  if fault then return fault .. "\n" .. support.draw(result.best) end
+end)
+
+test("rows pass under a belt that runs along their way out", function()
+  local there = {}
+  for y = -20, 20 do there[#there + 1] = { kind = "belt", x = 15, y = y, direction = 0 } end
+  local list, blocked = support.existing(there, support.belts.yellow)
+  local asked = request({ existing = list, blocked = blocked })
+  for _, plan in ipairs(layout.plan(asked).plans) do
+    local fault = support.fault(asked, plan, there)
+    if fault then return plan.style .. ": " .. fault .. "\n" .. support.draw(plan) end
+    if plan.stats.coverage < 0.8 then return plan.style .. " reaches only " .. plan.stats.coverage .. "\n" .. support.draw(plan) end
+  end
+end)
+
+-- A lake across the way of the belts, and ore on both sides of it and in a bay.
+local function is_lake(x, y) return x >= 0 and x <= 9 and y >= -8 and y <= 3 and not (x < 5 and y > -4 and y < 1) end
+
+for _, pole_name in ipairs({ "medium", "substation" }) do
+  for i, style in ipairs({ "compact", "standard", "sparse", "tight" }) do
+    for k, direction in ipairs(style == "tight" and pole_name == "substation" and {} or DIRECTIONS) do
+      local name = table.concat({ "ore in a pocket behind a lake is reached", pole_name, style, direction }, ", ")
+      add(name, i == k and pole_name == "medium", function()
+        local asked = request({
+          resources = support.patch(function(x, y) return support.disc(x, y, 12) and not is_lake(x, y) end),
+          blocked = support.patch(is_lake), style = style, direction = direction, pole = support.poles[pole_name],
+        })
+        local fault = check_all(asked)
+        if fault then return fault end
+        local plan = layout.plan(asked).best
+        if plan.stats.coverage < 0.92 then return "reaches only " .. plan.stats.coverage .. "\n" .. support.draw(plan) end
+      end)
+    end
+  end
+end
+
+test("a fully blocked patch reports no-layout", function()
+  local result, problem = layout.plan(request({ blocked = support.scattered_obstacles(1, 1.1) }))
+  if result or problem ~= "no-layout" then return "got " .. tostring(problem) end
+end)
+
+test("bad input returns an error code", function()
+  local cases = {
+    ["no-resources"] = { resources = {} }, ["bad-drill"] = { drill = { size = 0 } },
+    ["bad-belt"] = { belt = {} }, ["bad-pole"] = { pole = { size = 1 } },
+    ["bad-style"] = { style = "nope" }, ["bad-goal"] = { goal = "nope" },
+    ["bad-direction"] = { direction = "up" }, ["bad-mining-time"] = { mining_time = 0 },
+  }
+  for expected, changes in pairs(cases) do
+    local result, problem = layout.plan(request(changes))
+    if result or problem ~= expected then return "wanted " .. expected .. ", got " .. tostring(problem) end
+  end
+end)
+
+test("the same request always gives the same plan", function()
+  local a, b = layout.plan(request()).best, layout.plan(request()).best
+  if support.draw(a) ~= support.draw(b) then return "plans differ" end
+end)
+
+test("stepping gives the same plan as doing it in one go", function()
+  local job = layout.start(request({ style = "compact" }))
+  local last = 0
+  while not layout.step(job, 1) do
+    local now = layout.progress(job)
+    if now < last or now > 1 then return "progress went from " .. last .. " to " .. now end
+    last = now
+  end
+  if support.draw(layout.result(job).best) ~= support.draw(layout.plan(request({ style = "compact" })).best) then return "plans differ" end
+end)
+
+-- Returns where a job holds something the game can't save, or nil.
+local function find_unsaved(job)
+  local seen = {}
+  local function walk(value, path)
+    if type(value) == "function" or type(value) == "userdata" then return path end
+    if type(value) == "table" and not seen[value] then
+      seen[value] = true
+      if getmetatable(value) then return path .. " (metatable)" end
+      for k, v in pairs(value) do
+        local bad = walk(v, path .. "." .. tostring(k))
+        if bad then return bad end
+      end
+    end
+  end
+  local bad = walk(job, "job")
+  return bad and bad .. " can't be saved"
+end
+
+test("a job holds only plain data", function()
+  local job = layout.start(request({ style = "compact", pipe = support.pipe }))
+  while not layout.step(job, 1) do
+    local turn = job.turns[1]
+    local finalist = turn and turn.is_finishing and turn.finalists[turn.cursor]
+    if job.flows or finalist and finalist.work then
+      local bad = find_unsaved(job)
+      if bad then return bad end
+    end
+  end
+end)
+
+test("a job for wells holds only plain data", function()
+  local job = wells.start(field_request(3, 6))
+  repeat
+    local bad = find_unsaved(job)
+    if bad then return bad end
+  until wells.step(job, 1)
+end)
+
+test("drills stay off a neighbouring ore unless mixing is allowed", function()
+  local ores = support.patch(function(x, y) return support.disc(x, y, 12) end)
+  for _, tile in ipairs(support.patch(function(x, y) return support.disc(x - 18, y, 8) and not support.disc(x, y, 12) end, "copper-ore")) do
+    ores[#ores + 1] = tile
+  end
+  local separate = request({ resources = ores })
+  local mixed = request({ resources = ores, allow_mixed = true })
+  local fault = check_all(separate) or check_all(mixed)
+  if fault then return fault end
+  if layout.plan(mixed).best.stats.ore_tiles <= layout.plan(separate).best.stats.ore_tiles then
+    return "mixing did not add any ore"
+  end
+end)
+
+test("tight and woven fit more drills than compact", function()
+  local drills = {}
+  for _, plan in ipairs(layout.plan(request({ belt = support.belts.turbo })).plans) do drills[plan.style] = plan.stats.drills end
+  for _, style in ipairs({ "tight", "woven" }) do
+    if drills[style] <= drills.compact then return style .. " has " .. drills[style] .. " drills, compact " .. drills.compact end
+  end
+end)
+
+test("a layout that can't work with the equipment says why", function()
+  local expected = {
+    { { pole = support.poles.substation }, "needs-small-pole", "needs-small-pole" },
+    { { pipe = support.pipe }, nil, "no-fluid" },
+    { { drill = support.drills.burner }, nil, "needs-odd-drill" },
+    { { drill = support.drills.big }, nil, "needs-longer-tunnel" },
+    { { belt = { name = "transport-belt", throughput = 15 } }, "needs-longer-tunnel", "needs-longer-tunnel" },
+    { {}, nil, nil },
+  }
+  for i, case in ipairs(expected) do
+    local result = layout.plan(request(case[1]))
+    local has = {}
+    for _, plan in ipairs(result.plans) do has[plan.style] = true end
+    for k, style in ipairs({ "tight", "woven" }) do
+      local reason = result.unfit[style]
+      if reason ~= case[k + 1] then return i .. ": " .. style .. " says " .. tostring(reason) end
+      if (reason == nil) ~= (has[style] == true) then return i .. ": " .. style .. " is planned although it can't be, or not at all" end
+    end
+  end
+end)
+
+test("goals pull the layout the way they say", function()
+  local output = layout.plan(request({ goal = "output" })).best.stats
+  local economy = layout.plan(request({ goal = "economy" })).best.stats
+  if output.output <= economy.output then return "output goal did not mine faster" end
+  if economy.drills >= output.drills then return "economy goal did not use fewer drills" end
+  if economy.coverage < 0.95 then return "economy goal left ore behind: " .. economy.coverage end
+end)
+
+test("a substation fits at least as many drills as a medium pole", function()
+  for _, patch_name in ipairs({ "round", "ring", "ragged", "crescent" }) do
+    local drills = {}
+    for _, pole_name in ipairs({ "medium", "substation" }) do
+      local result = layout.plan(request({
+        resources = patches[patch_name], drill = support.drills.electric, belt = support.belts.turbo,
+        pole = support.poles[pole_name], goal = "default",
+      }))
+      drills[pole_name] = {}
+      for _, plan in ipairs(result.plans) do drills[pole_name][plan.style] = plan.stats.drills end
+    end
+    for _, style in ipairs({ "standard", "compact" }) do
+      if drills.substation[style] < drills.medium[style] then
+        return patch_name .. " " .. style .. ": " .. drills.substation[style] .. " drills, not " .. drills.medium[style]
+      end
+    end
+  end
+end)
+
+test("limit_to_belt never overfills a belt by more than one drill per side", function()
+  local asked = request({
+    resources = support.patch(function(x, y) return math.abs(x) <= 38 and math.abs(y) <= 8 end),
+    drill = support.drills.big, limit_to_belt = true,
+  })
+  local fault = check_all(asked)
+  if fault then return fault end
+  for _, plan in ipairs(layout.plan(asked).plans) do
+    local spare = plan.stats.potential_output - plan.stats.belts * 15
+    if spare > plan.stats.belts * 2 * 2.5 then return plan.style .. " has " .. spare .. "/s too much" end
+  end
+end)
+
+test("changing the layout at any time doesn't change the plans", function()
+  for _, name in ipairs({ "ragged", "crescent" }) do
+    local asked = request({
+      resources = patches[name], blocked = support.scattered_obstacles(3, 0.05), pipe = support.pipe, direction = "west", goal = "output",
+    })
+    local job = layout.start(asked)
+    local index = 0
+    while not layout.step(job, 1) do
+      if job.ending then
+        index = index % #layout.styles + 1
+        layout.prefer(job, layout.styles[index])
+      end
+    end
+    local scores = {}
+    for _, plan in ipairs(layout.plan(asked).plans) do scores[plan.style] = plan.score end
+    for _, plan in ipairs(layout.result(job).plans) do
+      if plan.score ~= scores[plan.style] then return plan.style .. " differs on " .. name end
+      scores[plan.style] = nil
+    end
+    if next(scores) then return next(scores) .. " is missing on " .. name end
+  end
+end)
+
+test("drills that drop their ore off the middle get sound plans", function()
+  for size = 2, 5 do
+    for _, output_x in ipairs({ size % 2 == 0 and -0.9 or 0.3, 0.9 }) do
+      local drill = { name = "electric-mining-drill", size = size, radius = size / 2 + 0.99, speed = 0.5, electric = true, output_x = output_x }
+      local fault = check_all(request({ resources = patches.ragged, drill = drill, direction = DIRECTIONS[size - 1], blocked = obstacles }))
+      if fault then return "size " .. size .. ", " .. output_x .. ": " .. fault end
+    end
+  end
+end)
+
+-- Small patches with old belts in them, and drills of many sizes. Without underground belts, each
+-- of those cuts a row in two.
+test_seeds("the Auto layout stays sound around old belts", 40, 6, function(seed)
+  local random = support.noise(seed * 7919)
+  local function int(low, high) return low + math.floor(random() * (high - low + 1)) end
+  for _ = 1, 6 do
+    local blobs, there, used = {}, {}, {}
+    for i = 1, 3 do blobs[i] = { int(-10, 10), int(-10, 10), int(3, 8) } end
+    local ore = support.patch(function(x, y)
+      for _, blob in ipairs(blobs) do
+        if support.disc(x - blob[1], y - blob[2], blob[3]) then return true end
+      end
+    end)
+    for _ = 1, 6 do
+      local x, y = int(-16, 16), int(-16, 16)
+      if not used[x .. "," .. y] then
+        used[x .. "," .. y] = true
+        there[#there + 1] = { kind = "belt", x = x, y = y, direction = int(0, 3) * 4 }
+      end
+    end
+    local size = int(2, 5)
+    local belt = ({ support.belts.yellow, support.belts.turbo, { name = "transport-belt", throughput = 15 } })[int(1, 3)]
+    local asked = request({
+      resources = ore, belt = belt, direction = DIRECTIONS[int(1, 4)], goal = int(1, 2) == 1 and "output" or "default", style = "auto",
+      drill = { name = "electric-mining-drill", size = size, radius = size / 2 + 0.99, speed = 0.5, electric = int(1, 4) > 1 },
+    })
+    asked.existing, asked.blocked = support.existing(there, belt)
+    local result = layout.plan(asked)
+    local fault = result and support.fault(asked, result.best, there)
+    if fault then return fault .. "\n" .. support.draw(result.best) end
+  end
+end)
+
+test("automatic direction is at least as good as any fixed one", function()
+  local shape = support.patch(function(x, y) return math.abs(x) <= 5 and math.abs(y) <= 30 end)
+  local auto = layout.plan(request({ resources = shape, direction = "auto", drill = support.drills.big })).best.score
+  for _, direction in ipairs({ "north", "east", "south", "west" }) do
+    local fixed = layout.plan(request({ resources = shape, direction = direction, drill = support.drills.big })).best.score
+    if fixed > auto + 0.05 then return direction .. " scored " .. fixed .. " against " .. auto end
+  end
+end)
+
+test("no plan takes more than a few seconds of the game's time", function()
+  for _, style in ipairs(layout.styles) do
+    local job = layout.start(request({
+      resources = support.patch(function(x, y) return math.abs(x) <= 38 and math.abs(y) <= 8 end),
+      drill = support.drills.big, limit_to_belt = true, style = style,
+    }))
+    local ticks = 1
+    while not layout.step(job, 10000) do ticks = ticks + 1 end
+    if ticks > 400 then return style .. " takes " .. ticks .. " ticks" end
+  end
+end)
+
+-- Turns one of tests/patches.lua into a request.
+local function real_request(patch)
+  local ore, blocked = real_patches.read(patch)
+  if patch.wells then
+    return { wells = patch.wells, blocked = blocked, jack = support.jack, pipe = support.pipe, pole = support.poles.medium }
+  end
+  local has_uranium = patch.target == "uranium-ore"
+  for _, tile in ipairs(ore) do
+    has_uranium = has_uranium or patch.is_mixed and tile.name == "uranium-ore"
+  end
+  return request({
+    resources = ore, blocked = blocked, drill = support.drills.big, direction = "auto", target = patch.target,
+    allow_mixed = patch.is_mixed, pipe = has_uranium and support.pipe or nil, fluid_ores = { ["uranium-ore"] = true },
+  })
+end
+
+-- The most Lua instructions that one tick of planning may take, in thousands. Counting them
+-- gives the same number on every computer, unlike time.
+local MOST_INSTRUCTIONS = 3500
+
+-- Plans in steps like the game does. Returns the result, or nil and what is wrong.
+local function plan_in_ticks(planner, asked)
+  local job, problem = planner.start(asked)
+  if not job then return nil, "planner gave up: " .. tostring(problem) end
+  local count, is_done, ticks = 0, false, 0
+  repeat
+    count, ticks = 0, ticks + 1
+    debug.sethook(function() count = count + 1 end, "", 1000)
+    is_done = planner.step(job, 8000)
+    debug.sethook()
+    if count > MOST_INSTRUCTIONS then return nil, "tick " .. ticks .. " takes " .. count .. " thousand instructions" end
+  until is_done
+  return planner.result(job)
+end
+
+-- Number 14 once froze the game for seconds, looking for a way to join two groups of poles.
+local function add_real(i, patch, style)
+  local name = "a real patch gets sound plans without long ticks, number " .. i .. (style and ", " .. style or "")
+  add(name, i == 5 or i == 13 or i == 14 or i == 66, function()
+    local asked = real_request(patch)
+    asked.style = style
+    local result, problem = plan_in_ticks(patch.wells and wells or layout, asked)
+    -- Number 63 has no room for a drill with a belt next to it.
+    if i == 63 then return problem ~= "no-layout" and "expected no layout, got " .. tostring(problem) or nil end
+    if not result then return not (style and problem == "no-layout") and problem or nil end
+    for _, plan in ipairs(result.plans) do
+      local fault = (patch.wells and support.wells_fault or support.fault)(asked, plan)
+      if fault then return plan.style .. ": " .. fault .. "\n" .. support.draw(plan) end
+    end
+  end)
+end
+
+for i, patch in ipairs(real_patches) do
+  -- The big ones take minutes, so each has Auto and two of the other styles, as cases of their own.
+  if patch.map and select(2, patch.map:gsub("%a", "")) > 2000 then
+    for _, k in ipairs({ i, i + 2 }) do add_real(i, patch, layout.styles[k % (#layout.styles - 1) + 1]) end
+    add_real(i, patch, "auto")
+  else
+    add_real(i, patch)
+  end
+end
+
+-- With cliffs, water and ore all around, these once had belts that nobody could carry on.
+for _, i in ipairs({ 20, 51, 52, 55, 63, 81, 88, 90, 93, 112, 116 }) do
+  add("belts can be led out with electric drills, on real patch " .. i, i == 52 or i == 63 or i == 93, function()
+    if real_patches[i].wells then return end
+    local asked = real_request(real_patches[i])
+    asked.drill = support.drills.electric
+    return check_all(asked, true)
+  end)
+end
+
+test("Auto reaches all ore with few drills, on real patch 119", function()
+  for _, direction in ipairs(DIRECTIONS) do
+    local asked = real_request(real_patches[119])
+    asked.drill, asked.goal, asked.direction = support.drills.electric, "economy", direction
+    local auto, sparse
+    for _, plan in ipairs(layout.plan(asked).plans) do
+      if plan.style == "auto" then auto = plan elseif plan.style == "sparse" then sparse = plan end
+    end
+    if support.fault(asked, auto) then return direction .. ": " .. support.fault(asked, auto) end
+    if auto.stats.missed_ore > 0 then return direction .. ": misses " .. auto.stats.missed_ore end
+    if auto.stats.drills > sparse.stats.drills then return direction .. ": " .. auto.stats.drills .. " drills" end
+  end
+end)
+
+test("Auto leads belts around a wall", function()
+  -- A wall on the side where the belts leave, thicker than an underground belt can pass.
+  local wall = {}
+  for y = -20, 20 do
+    for x = 14, 24 do wall[#wall + 1] = { x = x, y = y } end
+  end
+  for _, drill in ipairs({ "electric", "big" }) do
+    local asked = request({ blocked = wall, drill = support.drills[drill], style = "auto" })
+    local result = layout.plan(asked)
+    if not result then return "no plan" end
+    local fault = support.fault(asked, result.best)
+    if fault then return drill .. ": " .. fault .. "\n" .. support.draw(result.best) end
+    if result.best.stats.coverage < 0.8 then return drill .. ": only reaches " .. result.best.stats.coverage end
+  end
+end)
+
+test("the check for belts that can't be led out finds them", function()
+  local asked = request({ style = "auto" })
+  local plan = layout.plan(asked).best
+  if support.fault(asked, plan) then return support.fault(asked, plan) end
+  -- A ring around everything, too thick to go under, with a free strip inside. Then that is an
+  -- island, which is fine as long as the ends are free.
+  local ring, inner = {}, {}
+  for y = -40, 40 do
+    for x = -40, 40 do
+      local far = math.max(math.abs(x), math.abs(y))
+      if far > 25 then ring[#ring + 1] = { x = x, y = y } end
+    end
+  end
+  asked.blocked = ring
+  if support.fault(asked, plan) then return "on an island: " .. support.fault(asked, plan) end
+  local at = {}
+  for _, entity in ipairs(plan.entities) do
+    for y = entity.y - entity.size / 2, entity.y + entity.size / 2 - 1 do
+      for x = entity.x - entity.size / 2, entity.x + entity.size / 2 - 1 do at[x .. "," .. y] = true end
+    end
+  end
+  for y = -25, 25 do
+    for x = -25, 25 do
+      if not at[x .. "," .. y] then inner[#inner + 1] = { x = x, y = y } end
+    end
+  end
+  asked.blocked = inner
+  if not support.fault(asked, plan) then return "nothing found, although all around is blocked" end
+end)
+
+-- A copy of a job, as saving and loading the game would make it. Stops at what can't be saved.
+local function copy_state(value, seen)
+  if type(value) ~= "table" then
+    assert(type(value) ~= "function", "a function in the job")
+    return value
+  end
+  assert(not getmetatable(value), "a metatable in the job")
+  if not seen[value] then
+    local copy = {}
+    seen[value] = copy
+    for key, item in pairs(value) do copy[copy_state(key, seen)] = copy_state(item, seen) end
+  end
+  return seen[value]
+end
+
+for _, i in ipairs({ 9, 13, 14, 29, 40, 58, 66, 104 }) do
+  local is_quick = i == 13 or i == 29 or i == 40
+  add("the Auto layout is as good as the best of the others on real patch " .. i, is_quick, function()
+    for _, goal in ipairs({ "default", "output", "economy" }) do
+      local asked = real_request(real_patches[i])
+      asked.goal = goal
+      local result = layout.plan(asked)
+      local auto, best
+      for _, plan in ipairs(result.plans) do
+        if plan.style == "auto" then auto = plan else best = math.max(best or plan.score, plan.score) end
+      end
+      if not auto then return "no plan for Auto with the goal " .. goal end
+      if goal == "economy" then
+        -- There a tile of missed ore is worse than one more drill.
+        local function cost(plan) return plan.stats.drills + 1.5 * (plan.stats.ore_tiles - plan.stats.covered_tiles) end
+        for _, plan in ipairs(result.plans) do
+          if cost(auto) > 1.05 * cost(plan) + 1 then return plan.style .. " needs " .. cost(plan) .. ", Auto " .. cost(auto) end
+        end
+      -- Belts that can leave the patch are worth a bit more than the score says.
+      elseif auto.score < best - 0.05 * math.abs(best) - 1e-9 then return goal .. ": " .. auto.score .. " against " .. best end
+    end
+  end)
+  add("a save while the Auto layout is planned changes nothing, on real patch " .. i, is_quick, function()
+    local asked = real_request(real_patches[i])
+    asked.style, asked.goal = "auto", i % 2 == 0 and "economy" or "default"
+    local job, steps = layout.start(asked), 0
+    while not layout.step(job, 1) do
+      steps = steps + 1
+      if steps % 499 == 0 then job = copy_state(job, {}) end
+    end
+    if support.draw(layout.result(job).best) ~= support.draw(layout.plan(asked).best) then return "plans differ" end
+  end)
+end
+
+-- In these, belts have to end sooner or need room.
+for _, i in ipairs({ 88, 93 }) do
+  add("a save while belts are made shorter changes nothing, on real patch " .. i, i == 88, function()
+    local asked, steps = real_request(real_patches[i]), 0
+    asked.style = "tight"
+    local job = layout.start(asked)
+    while not layout.step(job, 1) do
+      steps = steps + 1
+      if job.ending and steps % 7 == 0 then job = copy_state(job, {}) end
+    end
+    if support.draw(layout.result(job).best) ~= support.draw(layout.plan(asked).best) then return "plans differ" end
+  end)
+end
+
+-- What is around these patches makes one direction much better than the others.
+for _, i in ipairs({ 7, 12, 15, 22, 28, 34, 35, 50, 53, 56, 62, 69 }) do
+  add("automatic direction is as good as the best one on real patch " .. i, i == 22 or i == 62, function()
+    local asked, scores = real_request(real_patches[i]), {}
+    asked.goal = "output"
+    for _, direction in ipairs({ "auto", "north", "east", "south", "west" }) do
+      asked.direction = direction
+      local result = layout.plan(asked)
+      scores[direction] = result and result.best.score or -math.huge
+    end
+    for direction, score in pairs(scores) do
+      if score > scores.auto * 1.05 then return direction .. " scored " .. score .. " against " .. scores.auto end
+    end
+  end)
+end
+
+add("a belt never runs into a pole at the end of a row, on real patch 14", true, function()
+  local asked = real_request(real_patches[14])
+  asked.goal, asked.direction, asked.style = "output", "north", "tight"
+  local result = layout.plan(asked)
+  return result and support.fault(asked, result.best)
+end)
+
+test("drills that reach no uranium pass no acid on", function()
+  -- Uranium on both sides of copper, too wide for the drills on the uranium to touch.
+  local ore = support.patch(function(x, y) return math.abs(x) <= 18 and math.abs(y) <= 8 end)
+  for _, tile in ipairs(ore) do tile.name = math.abs(tile.x) > 9 and "uranium-ore" or "copper-ore" end
+  local asked = request({
+    resources = ore, drill = support.drills.big, target = "uranium-ore", allow_mixed = true,
+    pipe = support.pipe, fluid_ores = { ["uranium-ore"] = true },
+  })
+  local result = layout.plan(asked)
+  if not result then return "no plan" end
+  for _, plan in ipairs(result.plans) do
+    local fault = support.fault(asked, plan)
+    if fault then return plan.style .. ": " .. fault end
+    if plan.stats.pipes == 0 then return plan.style .. " has no pipes" end
+  end
+end)
+
+return cases
