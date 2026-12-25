@@ -806,6 +806,13 @@ for _, i in ipairs({ 20, 51, 52, 55, 63, 81, 88, 90, 93, 112, 116 }) do
   end)
 end
 
+-- Here a pole once made a tunnel longer that already went under something else.
+add("no tunnel gets too long next to a pole, on real patch 47", true, function()
+  local asked = real_request(real_patches[47])
+  asked.drill, asked.belt, asked.style = support.drills.electric, support.belts.yellow, "auto"
+  return check_all(asked, true)
+end)
+
 test("Auto reaches all ore with few drills, on real patch 119", function()
   for _, direction in ipairs(DIRECTIONS) do
     local asked = real_request(real_patches[119])

@@ -376,7 +376,8 @@ function auto_belts.rows_of(search, drills, pieces)
       local key = geometry.key(grid, x, y)
       local piece = level[key]
       if piece then is_under = piece.kind == "tunnel-in" end
-      if field.blocked[key] or field.existing.no_belts[key] then row.covered[x] = true end
+      -- A tunnel can already pass more than what is blocked: drills and other belts.
+      if field.blocked[key] or field.existing.no_belts[key] or not piece and is_under then row.covered[x] = true end
       if field.existing.belt_lines.level[key] or entered[key] or not piece and not is_under then row.closed[x] = true end
     end
   end
