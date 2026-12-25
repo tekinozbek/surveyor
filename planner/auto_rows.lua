@@ -462,7 +462,7 @@ end
 
 -- The drills of a woven row on line r, and their value. phase: which columns have the pairs.
 local function weave(search, r, phase)
-  local size, grid, fit, most, worth = search.size, search.grid, search.fit, search.most, search.worth
+  local size, grid, fit, most, worth, spec = search.size, search.grid, search.fit, search.most, search.worth, search.spec
   local line, values = rows.line(search, r), search.values
   local part = line.direct
   if not part then return 0, {} end
@@ -484,7 +484,8 @@ local function weave(search, r, phase)
   for x = part[1] - size - (part[1] - size - phase) % (2 * size), part[2], 2 * size do
     add(x, r - size, x + half, 1)
     add(x, r + 1, x + half, 2)
-    add(x + size, r - half, x + 2 * size, 2, true) -- it stands on the belt, and faces east
+    -- It stands on the belt, and faces east. Mirrored, it fills the left side.
+    add(x + size, r - half, x + 2 * size, spec.can_mirror and count[1] < count[2] and 1 or 2, true)
   end
   search.spent = search.spent + (part[2] - part[1]) / size * 2
   return value - values.exit - values.tile * (part[2] - max(part[1], search.field.ore.x0)), list
@@ -620,7 +621,7 @@ function rows.build(search)
     local tiles, rate = reach_of(search, x, y)
     plan.drills[#plan.drills + 1] = {
       x = x, y = y, out = out, row = belt.y, side = side, lane = belt.id, inline = inline, tiles = tiles, rate = rate,
-      facing = inline and EAST or side == 1 and SOUTH or NORTH,
+      facing = inline and EAST or side == 1 and SOUTH or NORTH, mirror = inline and side == 1 or nil,
     }
     belt.first, belt.last_drop = min(belt.first, out), max(belt.last_drop, out)
   end

@@ -175,7 +175,7 @@ function equipment.drill(force, name, modules)
   return add_performance({
     name = name, size = prototype.tile_width, radius = prototype.get_mining_drill_radius(),
     electric = equipment.needs_power(name), output_x = vector[1] or vector.x,
-    fluid_ports = fluid_ports(prototype, "input"),
+    fluid_ports = fluid_ports(prototype, "input"), can_mirror = prototype.use_mirroring,
   }, force, prototype, modules)
 end
 

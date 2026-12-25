@@ -813,6 +813,28 @@ add("no tunnel gets too long next to a pole, on real patch 47", true, function()
   return check_all(asked, true)
 end)
 
+test("drills that stand on a belt take turns to fill its sides", function()
+  local ore = support.patch(function(x, y) return math.abs(x) <= 30 and math.abs(y) <= 3 end)
+  local asked = request({ resources = ore, drill = support.drills.electric, belt = support.belts.yellow, style = "woven", direction = "east" })
+  local plan = layout.plan(asked).best
+  local count = { [true] = 0, [false] = 0 }
+  for _, entity in ipairs(plan.entities) do
+    if entity.kind == "drill" and entity.direction % 8 == 4 then count[entity.mirror or false] = count[entity.mirror or false] + 1 end
+  end
+  if count[true] == 0 or math.abs(count[true] - count[false]) > plan.stats.belts then
+    return count[true] .. " are mirrored, " .. count[false] .. " are not"
+  end
+  if support.fault(asked, plan) then return support.fault(asked, plan) end
+  asked.drill = {}
+  for name, value in pairs(support.drills.electric) do asked.drill[name] = value end
+  asked.drill.can_mirror = false
+  plan = layout.plan(asked).best
+  for _, entity in ipairs(plan.entities) do
+    if entity.mirror then return "a drill that can't be mirrored is" end
+  end
+  return support.fault(asked, plan)
+end)
+
 test("Auto reaches all ore with few drills, on real patch 119", function()
   for _, direction in ipairs(DIRECTIONS) do
     local asked = real_request(real_patches[119])

@@ -14,14 +14,14 @@ end
 
 support.drills = {
   electric = {
-    name = "electric-mining-drill", size = 3, radius = 2.49, speed = 0.5, electric = true,
+    name = "electric-mining-drill", size = 3, radius = 2.49, speed = 0.5, electric = true, can_mirror = true,
     fluid_ports = { ports(-1, 0, 12), ports(1, 0, 4), ports(0, 1, 8) },
   },
   big = {
-    name = "big-mining-drill", size = 5, radius = 6.49, speed = 2.5, electric = true,
+    name = "big-mining-drill", size = 5, radius = 6.49, speed = 2.5, electric = true, can_mirror = true,
     fluid_ports = { ports(-2, -1, 12), ports(2, -1, 4), ports(1, 2, 8), ports(-1, 2, 8) },
   },
-  burner = { name = "burner-mining-drill", size = 2, radius = 0.99, speed = 0.25, electric = false },
+  burner = { name = "burner-mining-drill", size = 2, radius = 0.99, speed = 0.25, electric = false, can_mirror = true },
 }
 
 support.belts = {
@@ -364,6 +364,8 @@ local function check_flow(request, plan, at, drills, belts, ends, feeders)
     -- A drill to the left of the belt fills its left side.
     local step = STEP[belt.direction]
     local side = step[1] * (drill.y - belt.y) - step[2] * (drill.x - belt.x) < 0 and 1 or 2
+    -- One that drops in line with the belt fills its right side, or the left one if mirrored.
+    if (drill.direction - belt.direction) % 8 == 0 and drill.mirror then side = 1 end
     if (request.mining_time or 1) == 1 then flow[belt][side] = flow[belt][side] + rate(request.drill) end
   end
   local function following(belt)

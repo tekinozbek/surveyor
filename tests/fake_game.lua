@@ -66,7 +66,6 @@ local function drill(name, size, radius, speed, electric, vector, boxes)
     tile_width = size, tile_height = size, mining_speed = speed, vector_to_place_result = vector,
     resource_categories = { ["basic-solid"] = true }, get_mining_drill_radius = function() return radius end,
     electric_energy_source_prototype = electric and {} or MISSING, fluidbox_prototypes = boxes or {},
-    use_mirroring = false,
   })
 end
 
@@ -128,7 +127,7 @@ function fake.new()
   }
   entities["big-mining-drill"].drops_full_belt_stacks = true
   entities["pumpjack"].resource_categories = { ["basic-fluid"] = true }
-  entities["pumpjack"].use_mirroring = true
+  for _, name in ipairs({ "burner-mining-drill", "electric-mining-drill", "big-mining-drill", "pumpjack" }) do entities[name].use_mirroring = true end
   for name, slots in pairs({ ["electric-mining-drill"] = 3, ["big-mining-drill"] = 4, ["pumpjack"] = 2 }) do
     entities[name].module_inventory_size = slots
     entities[name].allowed_effects = { speed = true, productivity = true, consumption = true, quality = true }

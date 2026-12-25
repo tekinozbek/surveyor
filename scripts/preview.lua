@@ -29,6 +29,9 @@ local function draw_entity(entity, surface, player)
   local part = PARTS[entity.kind] or entity.from and "from-" .. shared.direction_names[entity.from]
     or entity.sides and "sides-" .. entity.sides or entity.mirror and "mirrored" or nil
   local sprite, scale = shared.preview_sprite(entity.name, direction, part), 1
+  if entity.mirror and not helpers.is_valid_sprite_path(sprite) then
+    sprite = shared.preview_sprite(entity.name, direction) -- it looks the same as one that isn't
+  end
   if not helpers.is_valid_sprite_path(sprite) then
     sprite, scale = "entity/" .. entity.name, entity.size / ICON_TILES
   end

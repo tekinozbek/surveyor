@@ -80,6 +80,11 @@ local function is_unused(piece)
   return not piece or not piece.drops and piece.sides + (piece.has_rear and 1 or 0) <= 1
 end
 
+-- The side of a belt that a drill fills: 1 is the left one.
+local function side_of(drill, piece)
+  return ((drill.facing - piece.direction) % 16 == 4 or drill.mirror) and 1 or 2
+end
+
 -- Works out how much ore runs on each side of each piece, the left side first.
 local function find_flow(work)
   local net, capacity = work.net, work.capacity
@@ -101,7 +106,7 @@ local function find_flow(work)
   for _, drill in ipairs(work.drills) do
     local x, y = drop_tile(work, drill.x, drill.y, drill.facing)
     local piece = net[key_of(work, x, y)]
-    local side = (drill.facing - piece.direction) % 16 == 4 and 1 or 2
+    local side = side_of(drill, piece)
     piece.load[side], piece.wanted, piece.drops = piece.load[side] + drill.rate, piece.wanted + drill.rate, true
   end
   local queue, head = {}, 1

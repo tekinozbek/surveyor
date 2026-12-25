@@ -9,7 +9,8 @@
 --   existing  = what new belts and pipes must not connect to, see planner/existing.lua
 --   target    = "iron-ore"                        default: the most common ore
 --   allow_mixed = false                           may drills also reach other ores?
---   drill = { name, size, radius, speed, electric, output_x, productivity, modules }
+--   drill = { name, size, radius, speed, electric, output_x, productivity, can_mirror,
+--           modules }. A mirrored drill that drops in line with a belt fills its left side.
 --           speed and productivity count its modules, which only get passed on to the plan
 --   belt  = { name, throughput, underground, underground_distance }
 --   pole  = { name, size, supply, wire }          supply: centre to edge, in tiles
@@ -391,7 +392,7 @@ local function try_drill(job, field, list, lane, side, x, y, out, facing)
   list[#list + 1] = {
     x = x, y = y, out = out, lane = lane, side = side, tiles = tiles, rate = spec.speed / time,
     row = facing and y + (size - 1) / 2 or side == 1 and y + size or y - 1, facing = facing,
-    takes_fluid = takes_fluid,
+    mirror = facing and side == 1 or nil, takes_fluid = takes_fluid,
   }
 end
 
@@ -422,7 +423,7 @@ end
 -- turns with one drill on top of it, which the belt tunnels under. The next row is shifted, so
 -- that its pairs fill the space above and below those drills.
 local function generate_woven(job, field, candidate)
-  local spec, ore, drills, lane = job.spec, field.ore, {}, 0
+  local spec, ore, drills, lane, last_inline = job.spec, field.ore, {}, 0, 0
   local size, first, last = spec.size, spec.reach_first, spec.reach_last
   local half, apart, facing = (size - 1) / 2, (3 * size + 1) / 2, candidate.facing
   for row = ore.y0 - size - last + candidate.oy - 2 * apart, ore.y1 + size - first + 1, apart do
@@ -430,12 +431,16 @@ local function generate_woven(job, field, candidate)
     for x = ore.x0 - last + candidate.ox - 3 * size + lane % 2 * size, ore.x1 - first + size, 2 * size do
       try_drill(job, field, drills, lane, 1, x, row - size, x + half)
       try_drill(job, field, drills, lane, 2, x, row + 1, x + half)
-      -- What drops in line with the belt lands on its right side, like from the south.
+      -- What drops in line with the belt lands on its right side, like from the south. A mirrored
+      -- drill drops on the left side, so taking turns fills both the same.
+      local before = drills[last_inline]
+      local side = spec.can_mirror and before and before.lane == lane and 3 - before.side or 2
       if facing == EAST then
-        try_drill(job, field, drills, lane, 2, x - size, row - half, x, EAST)
+        try_drill(job, field, drills, lane, side, x - size, row - half, x, EAST)
       else
-        try_drill(job, field, drills, lane, 2, x + size, row - half, x + size - 1, WEST)
+        try_drill(job, field, drills, lane, side, x + size, row - half, x + size - 1, WEST)
       end
+      if drills[#drills] and drills[#drills].facing then last_inline = #drills end
     end
   end
   return drills
@@ -782,16 +787,16 @@ end
 local function build_plan(job, field, style, work, placed, stats)
   local spec, flow, entities = job.spec, field.flow, {}
   local drills, pieces = work.drills, work.pieces
-  local function add(kind, name, x, y, size, direction, from, modules)
+  local function add(kind, name, x, y, size, direction, from, modules, mirror)
     local cx, cy = geometry.world_center(flow, x, y, size)
     entities[#entities + 1] = {
       kind = kind, name = name, x = cx, y = cy, size = size,
       direction = direction and geometry.world_direction(flow, direction) or nil,
-      from = from and geometry.world_direction(flow, from) or nil, modules = modules,
+      from = from and geometry.world_direction(flow, from) or nil, modules = modules, mirror = mirror,
     }
   end
   for _, drill in ipairs(drills) do
-    add("drill", job.drill.name, drill.x, drill.y, spec.size, facing_of(drill), nil, job.drill.modules)
+    add("drill", job.drill.name, drill.x, drill.y, spec.size, facing_of(drill), nil, job.drill.modules, drill.mirror)
   end
   for _, piece in ipairs(pieces) do
     local name = piece.kind == "belt" and job.belt.name or job.belt.underground
@@ -1018,7 +1023,7 @@ function layout.start(request)
   local first, last = geometry.mining_span(drill.size, drill.radius)
   local output_x = drill.output_x or (drill.size % 2 == 0 and -0.5 or 0)
   local spec = {
-    size = drill.size, reach_first = first, reach_last = last, span = last - first + 1,
+    size = drill.size, reach_first = first, reach_last = last, span = last - first + 1, can_mirror = drill.can_mirror or false,
     speed = drill.speed * (1 + (drill.productivity or 0)), output_x = output_x,
     out_north = math.floor(drill.size / 2 + output_x),
     out_south = math.ceil(drill.size / 2 - output_x) - 1,

@@ -139,7 +139,7 @@ local function count_again(job, field, entities, before, measure)
     local x0, y0, x1, y1 = x + spec.reach_first, y + spec.reach_first, x + spec.reach_last, y + spec.reach_last
     local tiles = geometry.sum(grid, field.wanted_sums, x0, y0, x1, y1)
     drills[i] = {
-      x = x, y = y, facing = geometry.canonical_direction(field.flow, entity.direction), lane = 1, side = 1, tiles = tiles,
+      x = x, y = y, facing = geometry.canonical_direction(field.flow, entity.direction), mirror = entity.mirror, lane = 1, side = 1, tiles = tiles,
       rate = spec.speed * tiles / geometry.sum(grid, field.time_sums, x0, y0, x1, y1),
     }
   end
