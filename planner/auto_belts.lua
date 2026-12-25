@@ -128,7 +128,7 @@ local function group_exits(search, list, column, is_open)
         end
         local lost = max(0, above - capacity) + max(0, below - capacity)
         if lost <= 1e-9 or not search.job.limit_to_belt then
-          local cost = costs[i - 1] + values.exit + lost / search.rate * values.output
+          local cost = costs[i - 1] + values.join + lost / search.rate * values.output
             + (j - i) * values.bend + (list[j].y - list[i].y - (j - i)) * values.tile
           if cost < costs[j] - 1e-9 then costs[j], back[j] = cost, { i, host } end
         end
@@ -148,7 +148,7 @@ local function join_exits(search, plan, belts, turns, finish)
     each_tile(grid, drill.x, drill.y, search.size, function(key) bodies[key] = true end)
   end
   local function is_open(key) return not closed[key] and not bodies[key] and not field.existing.no_belts[key] end
-  local best, column, back = #list * values.exit, nil, nil
+  local best, column, back = #list * values.join, nil, nil
   for x = finish + 1, min(finish + search.size + 1, grid.x1 - 1) do
     local is_clear = true
     for _, exit in ipairs(list) do

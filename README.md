@@ -23,7 +23,8 @@ You only see equipment that you can already make.
   rows. **Tight** and **Woven** fit more drills, but they need small or medium poles.
   Layouts that don't work with your equipment are gray in the list.
 - The **Auto** layout mixes these patterns to fit the patch and what is in the way. It uses one of
-  the others if that is better.
+  the others if that is better. It looks at the output until half of the ore is mined, so drills that
+  soon run out count for less.
   With the goal **Fewest drills**, it still reaches all the ore it can.
 - Belts can end inside the patch, but you can always lead them out from there. On an island, the
   tile after the end of each belt is free.

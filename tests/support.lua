@@ -228,13 +228,24 @@ end
 
 -- Finds a way for a belt from (x, y) out of `box`, over tiles that are not in `used`. Underground
 -- belts pass what is in the way, but not along a line in `under`, by axis. Without a direction it
--- may start any way. Returns the tiles, and the lines that go under, or nil.
-local function find_way(box, used, under, start, distance)
+-- may start any way. tunnel_cost: how many tiles of belt a tunnel counts for. tolls: what some tiles
+-- cost on top, or nil. Returns the tiles, and the lines that go under, or nil.
+local function find_way(box, used, under, start, distance, tunnel_cost, tolls)
   local function is_out(x, y) return x < box.x0 or x > box.x1 or y < box.y0 or y > box.y1 end
-  local queue, seen, head = { { x = start.x, y = start.y, direction = start.direction, tiles = {}, lines = {} } }, {}, 1
-  while queue[head] do
-    local from = queue[head]
-    head = head + 1
+  -- The open ends by what they cost so far, the cheapest first.
+  local queues, seen, cost, last = { [0] = { { x = start.x, y = start.y, direction = start.direction, tiles = {}, lines = {} } } }, {}, 0, 0
+  local function next_node()
+    while cost <= last do
+      local node = queues[cost] and table.remove(queues[cost], 1)
+      if not node then
+        cost = cost + 1
+      elseif not node.state or not seen[node.state] then
+        seen[node.state or ""] = true
+        return node
+      end
+    end
+  end
+  for from in next_node do
     for direction, step in pairs(STEP) do
       if direction == (from.direction or direction) then
         local x, y = from.x + step[1], from.y + step[2]
@@ -247,14 +258,16 @@ local function find_way(box, used, under, start, distance)
           end
           return tiles, lines
         end
-        local function add(node, state)
+        local function add(node, state, more)
           if not seen[state] then
-            seen[state], node.before = true, from
-            queue[#queue + 1] = node
+            node.state, node.before = state, from
+            local at = cost + more + (tolls and tolls[id(node.x, node.y)] or 0)
+            queues[at], last = queues[at] or {}, math.max(last, at)
+            table.insert(queues[at], node)
           end
         end
         if not used[id(x, y)] then
-          add({ x = x, y = y, tiles = { id(x, y) }, lines = {} }, id(x, y))
+          add({ x = x, y = y, tiles = { id(x, y) }, lines = {} }, id(x, y), 1)
           local lines = { id(x, y) .. "," .. direction % 8 }
           for length = 1, under[lines[1]] and 0 or distance do
             local tx, ty = x + step[1] * length, y + step[2] * length
@@ -263,7 +276,7 @@ local function find_way(box, used, under, start, distance)
             if is_out(tx, ty) or not used[id(tx, ty)] then
               if length > 1 then
                 add({ x = tx, y = ty, direction = direction, tiles = { id(x, y), id(tx, ty) }, lines = { table.unpack(lines) } },
-                  id(tx, ty) .. "," .. direction)
+                  id(tx, ty) .. "," .. direction, tunnel_cost)
               end
               break
             end
@@ -311,7 +324,7 @@ local function check_ways(request, plan, blocked, ends)
   local list = {}
   for _, belt in ipairs(ends) do
     local at, step = { x = belt.x - 0.5, y = belt.y - 0.5, direction = belt.direction }, STEP[belt.direction]
-    if find_way(box, blocked, {}, { x = at.x, y = at.y }, distance) then
+    if find_way(box, blocked, {}, { x = at.x, y = at.y }, distance, 1) then
       list[#list + 1] = at
     elseif used[id(at.x + step[1], at.y + step[2])] then
       return "a belt end on an island is not free"
@@ -324,8 +337,15 @@ local function check_ways(request, plan, blocked, ends)
     for _ = 1, try % 2 == 0 and (box.x1 - box.x0) * (box.y1 - box.y0) / 15 or 0 do
       taken[id(box.x0 + math.floor(random() * (box.x1 - box.x0)), box.y0 + math.floor(random() * (box.y1 - box.y0)))] = true
     end
+    -- With few tunnels some fit, and with short ways others. Tolls make the ways take other turns.
+    local tunnel_cost, tolls = (try - 1) % 7 + 1, try % 3 == 0 and {} or nil
+    if tolls then
+      for y = box.y0, box.y1 do
+        for x = box.x0, box.x1 do tolls[id(x, y)] = math.floor(random() * 4) end
+      end
+    end
     for _, at in ipairs(list) do
-      local tiles, passed = find_way(box, taken, lines, at, distance)
+      local tiles, passed = find_way(box, taken, lines, at, distance, tunnel_cost, tolls)
       for _, tile in ipairs(tiles or {}) do taken[tile] = true end
       for _, line in ipairs(passed or {}) do lines[line] = true end
       table.insert(tiles and found or left_out, at)

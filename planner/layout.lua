@@ -42,6 +42,7 @@ local pockets = require("planner.pockets")
 local existing = require("planner.existing")
 local auto = require("planner.auto")
 local shorten = require("planner.shorten")
+local lasting = require("planner.lasting")
 
 local layout = {}
 
@@ -61,10 +62,11 @@ local WEIGHTS = {
 }
 
 -- What Auto goes by. With few drills it should still reach all the ore, so there a single tile is
--- worth more than one more drill.
+-- worth more than one more drill. lasting: see auto.output_of.
 local AUTO_WEIGHTS = {
-  default = WEIGHTS.default, output = WEIGHTS.output,
-  economy = { output = 0.2, coverage = 13.5, drills = 1.00, belts = 0.01, exit = 0.5, small = 0.3, island = 0.01, by_tiles = true },
+  default = { output = 1.0, coverage = 1.5, drills = 0.35, belts = 0.05, lasting = 0.75 },
+  output = { output = 3.0, coverage = 1.0, drills = 0.10, belts = 0.02, lasting = 0.5 },
+  economy = { lasting = 1, output = 0.2, coverage = 13.5, drills = 1.00, belts = 0.01, exit = 0.5, small = 0.3, island = 0.01, by_tiles = true },
 }
 
 -- A drill must reach ore on at least this share of its mining area.
@@ -223,11 +225,13 @@ local function new_field(job, flow)
     flow = flow, grid = grid, amounts = amounts, blocked = blocked,
     existing = existing.read(job.existing, grid, flow), reach_offsets = reach_offsets,
     ore = { x0 = x0, y0 = y0, x1 = x1, y1 = y1 },
-    to_sum = { wanted_sums = wanted, time_sums = times, foreign_sums = foreign, blocked_sums = blocked, wet_sums = wet },
+    to_sum = {
+      amount_sums = amounts, wanted_sums = wanted, time_sums = times, foreign_sums = foreign, blocked_sums = blocked, wet_sums = wet,
+    },
   }
 end
 
-local SUMS = { "wanted_sums", "time_sums", "foreign_sums", "blocked_sums", "wet_sums" }
+local SUMS = { "amount_sums", "wanted_sums", "time_sums", "foreign_sums", "blocked_sums", "wet_sums" }
 
 -- Does a part of making the fields. Returns true once all are done.
 local function step_field(job)
@@ -538,9 +542,10 @@ local function drop_over_capacity(job, drills)
 end
 
 -- A drill drops onto the near half of the belt, so each side of a belt fills
--- one belt lane and saturates on its own.
-local function measure(job, field, drills)
-  local seen, covered, tiles = {}, 0, 0
+-- one belt lane and saturates on its own. has_room: count as if every belt
+-- had room for all. is_quick: leave out the output over time.
+local function measure(job, field, drills, has_room, is_quick)
+  local count, covered, tiles = {}, 0, 0
   local lanes, by_lane = {}, {}
   local amounts, offsets = field.amounts, field.reach_offsets
   for _, drill in ipairs(drills) do
@@ -548,10 +553,12 @@ local function measure(job, field, drills)
     for i = 1, #offsets do
       local key = base + offsets[i]
       local amount = amounts[key]
-      if amount and not seen[key] then
-        seen[key] = true
-        tiles = tiles + 1
-        covered = covered + amount
+      if amount then
+        if not count[key] then
+          tiles = tiles + 1
+          covered = covered + amount
+        end
+        count[key] = (count[key] or 0) + 1
       end
     end
     local lane = by_lane[drill.lane]
@@ -572,7 +579,8 @@ local function measure(job, field, drills)
   end
   return {
     drills = #drills, belts = #lanes, saturated_belts = saturated, full_belts = full,
-    output = output, potential_output = potential,
+    output = has_room and potential or output, potential_output = potential,
+    lasting_output = not is_quick and lasting.output(job, field, drills, count, covered, has_room) or nil,
     belt_use = #lanes > 0 and output / (#lanes * capacity * 2) or 0,
     coverage = covered / job.total_amount, missed_ore = job.total_amount - covered,
     covered_tiles = tiles, ore_tiles = job.total_tiles,
@@ -581,7 +589,7 @@ end
 
 local function score(job, stats, weights)
   weights = weights or WEIGHTS[job.goal]
-  return weights.output * stats.output / job.reference_output
+  return weights.output * auto.output_of(stats, weights) / job.reference_output
     + weights.coverage * auto.reached(stats, weights)
     - weights.drills * stats.drills / job.reference_drills
     - weights.belts * stats.belts / job.reference_belts
@@ -658,7 +666,7 @@ local function evaluate(job, finalists, candidate)
   end
   if job.limit_to_belt then drills = drop_over_capacity(job, drills) end
 
-  local value = score(job, measure(job, field, drills))
+  local value = score(job, measure(job, field, drills, false, true))
   local position = #finalists + 1
   while position > 1 and value > finalists[position - 1].score do position = position - 1 end
   if position <= FINALISTS then
@@ -851,10 +859,7 @@ local function is_hopeless(job, field, turn, state)
   local best = turn.best
   if not best or state.spent < (state.next_look or TOO_MUCH_WORK * best.spent) then return false end
   state.next_look = 1.5 * state.spent
-  local stats, output = measure(job, field, state.drills), 0
-  for _, drill in ipairs(state.drills) do output = output + drill.rate end
-  stats.output = output -- as if every belt had room
-  return score(job, stats) < best.score - (1 - TOO_FAR_BEHIND) * math.abs(best.score)
+  return score(job, measure(job, field, state.drills, true, true)) < best.score - (1 - TOO_FAR_BEHIND) * math.abs(best.score)
 end
 
 -- Works on the pockets, a piece per call, and on the poles their drills need. Returns true
@@ -1170,7 +1175,7 @@ local AUTO_TOOLS = { measure = measure, build_plan = build_plan, start_pipes = s
 
 -- Works on the Auto layout. Returns how much work it was.
 local function step_auto(job, turn)
-  turn.auto = turn.auto or auto.start(job, AUTO_WEIGHTS[job.goal])
+  turn.auto = turn.auto or auto.start(job, AUTO_WEIGHTS[job.goal], job.goal == "output" and AUTO_WEIGHTS.default or nil)
   local is_done, spent = auto.step(job, turn.auto, AUTO_TOOLS)
   if is_done then
     table.remove(job.turns, 1)
@@ -1277,8 +1282,8 @@ function layout.prefer(job, style)
   end
 end
 
-local function progress_of(turn)
-  if turn.style == "auto" then return turn.auto and turn.auto.progress or 0 end
+local function progress_of(job, turn)
+  if turn.style == "auto" then return turn.auto and turn.auto.progress or 0.01 * #job.fields / (#job.fields + 1) end
   if turn.is_finishing then
     local more = turn.by_field and BEST_DIRECTIONS * (FINALISTS - 1) or 0
     return 0.5 + 0.5 * (turn.cursor - 1) / (#turn.finalists + more + 1)
@@ -1292,9 +1297,9 @@ end
 function layout.progress(job, style)
   if job.done then return 1 end
   local _, own = find_turn(job, style)
-  if own then return progress_of(own) end
+  if own then return progress_of(job, own) end
   local sum = job.turn_count - #job.turns
-  for _, turn in ipairs(job.turns) do sum = sum + progress_of(turn) end
+  for _, turn in ipairs(job.turns) do sum = sum + progress_of(job, turn) end
   return sum / (job.turn_count + 1)
 end
 

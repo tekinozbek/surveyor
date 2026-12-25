@@ -1,6 +1,8 @@
 -- Everything tests/run.lua checks about the planner, as a list of cases. A case has a name, a
 -- `run` that returns what is wrong or nil, and `quick` if the quick set has it.
 
+local geometry = require("planner.geometry")
+local lasting = require("planner.lasting")
 local layout = require("planner.layout")
 local wells = require("planner.wells")
 local support = require("tests.support")
@@ -833,6 +835,43 @@ test("drills that stand on a belt take turns to fill its sides", function()
     if entity.mirror then return "a drill that can't be mirrored is" end
   end
   return support.fault(asked, plan)
+end)
+
+-- The first six without what is in the way there.
+for n, i in ipairs({ 1, 6, 20, 39, 45, 69, 54, 55, 67, 71, 88 }) do
+  add("the most output is not less than the default goal, on real patch " .. i, i == 1 or i == 69 or i == 88, function()
+    local asked, output = real_request(real_patches[i]), {}
+    asked.drill, asked.belt, asked.style = support.drills.electric, support.belts.yellow, "auto"
+    if n <= 6 then asked.blocked = nil end
+    for _, goal in ipairs({ "default", "output" }) do
+      asked.goal = goal
+      output[goal] = layout.plan(asked).best.stats.output
+    end
+    if output.output < output.default then return output.output .. " against " .. output.default end
+  end)
+end
+
+test("Auto finds many short rows with pipes, on real patch 81", function()
+  local asked = real_request(real_patches[81])
+  asked.drill, asked.belt, asked.style = support.drills.electric, support.belts.yellow, "auto"
+  local plan = layout.plan(asked).best
+  if plan.stats.output < 27 then return "only " .. plan.stats.output end
+  return support.fault(asked, plan)
+end)
+
+test("the output over time counts drills that run out", function()
+  -- Two drills side by side, each with ore of its own. The second one has a tenth of the first.
+  local grid = geometry.new_grid(0, 0, 9, 0)
+  local field = { grid = grid, amounts = { [1] = 1000, [6] = 100 }, reach_offsets = { 0 } }
+  local job = { total_amount = 1100, spec = { side_capacity = 10 } }
+  local drills = { { x = 0, y = 0, rate = 1, lane = 1, side = 1 }, { x = 5, y = 0, rate = 1, lane = 1, side = 2 } }
+  local output = lasting.output(job, field, drills, { [1] = 1, [6] = 1 }, 1100)
+  -- Half is 550: 100 from the second, and 450 from the first, which takes 450 seconds.
+  if math.abs(output - 550 / 450) > 1e-9 then return "got " .. output end
+  -- On a belt side with room for less, the first drill still gets its share out in the end.
+  job.spec.side_capacity, drills[2].side = 1, 1
+  output = lasting.output(job, field, drills, { [1] = 1, [6] = 1 }, 1100)
+  if math.abs(output - 1) > 1e-9 then return "got " .. output .. " from a full belt" end
 end)
 
 test("Auto reaches all ore with few drills, on real patch 119", function()

@@ -1217,6 +1217,32 @@ function pockets.remove_ends(work, ends)
   pockets.remove(work, lost)
 end
 
+-- Marks each drill with the `exit` where its ore leaves: the same number for the same side of the
+-- same belt end.
+local function mark_exits(work)
+  local net, exits = work.net, {}
+  for _, drill in ipairs(work.drills) do
+    local key = key_of(work, drop_tile(work, drill.x, drill.y, drill.facing))
+    local id = key * 2 + side_of(drill, net[key]) - 1
+    local way = {}
+    while not exits[id] do
+      way[#way + 1] = id
+      local side = id % 2
+      local piece = net[(id - side) / 2]
+      local after = next_key(work, piece)
+      local ahead = net[after]
+      if not ahead then break end
+      if ahead.direction ~= piece.direction and (ahead.has_rear or ahead.sides > 1) then
+        side = (ahead.direction - piece.direction) % 16 == 4 and 1 or 0
+      end
+      id = after * 2 + side
+    end
+    id = exits[id] or id
+    for _, before in ipairs(way) do exits[before] = id end
+    drill.exit = id
+  end
+end
+
 -- Returns the drills, the pieces of belt, and the numbers about the belts. Returns nil if no
 -- drill is left, or if one would drop onto a turn.
 function pockets.result(work)
@@ -1225,6 +1251,7 @@ function pockets.result(work)
   for _, way in ipairs(work.ways or {}) do
     for i = way.used + 1, #way do unused[way[i]] = true end
   end
+  mark_exits(work)
   local pieces, stats = {}, { belts = 0, full_belts = 0, saturated_belts = 0, output = 0, potential_output = 0 }
   for _, key in ipairs(work.keys) do
     local piece = work.net[key]

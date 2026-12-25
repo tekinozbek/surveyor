@@ -28,7 +28,12 @@ local SMALL_COSTS = { tile = 0.03, bend = 0.10, pole = 0.05 }
 -- One more belt that leaves the patch has to bring as much ore as this many drills. The weights of
 -- a goal can have a price of their own, as `exit`, `small`, a factor for the ones
 -- above, and `island`, a share like the one below.
-local BELT_PRICE = 1
+local BELT_PRICE = 0.3
+-- With pipes, which take drills away from many short rows, rows for this price are worth a look too.
+local FULL_BELT_PRICE = 1
+-- Two belts that both have room are joined after their last drills if that costs less than this many
+-- drills. It takes no ore away, so it is worth more than having fewer rows.
+local JOIN_PRICE = 1
 
 -- On patches with fewer tiles of ore than this, a search for few drills can turn out best.
 local SMALL_PATCH = 1000
@@ -41,6 +46,8 @@ local WORTH_FINISHING, WORTH_FINISHING_PIPED = 0.9, 0.97
 local LEFT_VALUE = 0.4
 -- A plan with belts on an island has to be better than one without by this share of its value.
 local ISLAND = 0.05
+-- How many of the searches for rows are done again with the values of another goal.
+local MOST_OTHERS = 3
 -- How often pipes and poles may take away drills before a plan is given up.
 local MOST_TRIES = 12
 -- How the best grid of big poles is moved to look for a better one.
@@ -58,6 +65,11 @@ local POLES_PROGRESS, ROWS_PROGRESS = 0.4, 0.5
 local STEP_WORK, POCKET_STEP_WORK, POCKET_WORK, ROW_WORK = 2000, 200, 14, 0.3
 local WHOLE_PLAN_WORK = 8000 -- for steps that look at all of a plan
 
+-- What one more belt that leaves the patch costs, with these weights.
+local function exit_price(weights)
+  return weights.exit or BELT_PRICE * weights.output
+end
+
 -- What things are worth, in tiles of ore. weights: of the goal, for the score.
 local function find_values(job, weights)
   local tile = job.total_tiles / job.reference_drills / weights.coverage
@@ -66,14 +78,34 @@ local function find_values(job, weights)
     output = weights.output * tile, drill = weights.drills * tile, rate = job.reference_output / job.reference_drills,
     tile = small * SMALL_COSTS.tile * tile, bend = small * SMALL_COSTS.bend * tile,
     pole = job.pole and small * SMALL_COSTS.pole * tile or 0,
-    exit = (weights.exit or BELT_PRICE * weights.output) * tile,
+    exit = exit_price(weights) * tile, join = (weights.exit or JOIN_PRICE * weights.output) * tile,
   }
   return values
 end
 
+-- The values of more rows that can turn out better in the end.
+-- most: how many of the searches to do again with them.
+local function find_others(job, values, weights, other_weights)
+  local list = {}
+  if other_weights then list[1] = { values = find_values(job, weights), most = MOST_OTHERS } end
+  if job.pipe and not weights.exit then
+    local fuller = {}
+    for name, value in pairs(values) do fuller[name] = value end
+    fuller.exit = values.exit * FULL_BELT_PRICE / BELT_PRICE
+    list[#list + 1] = { values = fuller, most = huge }
+  end
+  return list
+end
+
 -- job: from layout.start, with its fields done. weights: of its goal.
-function auto.start(job, weights)
-  local work = { weights = weights, values = find_values(job, weights), tasks = {}, best = {}, seen = {}, progress = 0.01 }
+-- other_weights: of a goal that this one should never have less output than, or nil. It then goes
+-- through all rows for that one, and only some for its own.
+function auto.start(job, weights, other_weights)
+  local values = find_values(job, other_weights or weights)
+  local work = {
+    weights = weights, values = values, other_weights = other_weights, others = find_others(job, values, weights, other_weights),
+    tasks = {}, best = {}, other_best = {}, seen = {}, progress = 0.01,
+  }
   work.tasks[1] = { kind = "round" }
   -- With few drills there is room for big poles in between.
   if job.pole and job.pole.size > 1 and job.goal ~= "economy" then
@@ -89,10 +121,18 @@ function auto.reached(stats, weights)
   return weights.by_tiles and stats.covered_tiles / stats.ore_tiles or stats.coverage
 end
 
+-- The output of a plan, for its value. `lasting` is how much of that is the output over time, see
+-- planner/lasting.lua. The rest is what it starts with. Default: only that.
+function auto.output_of(stats, weights)
+  local share = weights.lasting
+  if not share then return stats.output end
+  return share * stats.lasting_output + (1 - share) * stats.output
+end
+
 -- What makes one plan better than another here. Like the score, but with a higher price for
 -- belts, so that they get fuller. way_tiles: how many tiles of belt the player still needs to get
 -- out of the patch.
-local function rate_plan(job, work, plan, way_tiles)
+local function rate_plan(job, weights, plan, way_tiles)
   local tiles, bends, poles_used = 0, 0, 0
   for _, entity in ipairs(plan.entities) do
     if entity.kind == "belt" or entity.kind == "tunnel-in" or entity.kind == "tunnel-out" then
@@ -102,9 +142,9 @@ local function rate_plan(job, work, plan, way_tiles)
       poles_used = poles_used + 1
     end
   end
-  local stats, weights = plan.stats, work.weights
-  return weights.output * stats.output / job.reference_output + weights.coverage * auto.reached(stats, weights)
-    - (weights.drills * stats.drills + (weights.exit or BELT_PRICE * weights.output) * stats.belts
+  local stats = plan.stats
+  return weights.output * auto.output_of(stats, weights) / job.reference_output + weights.coverage * auto.reached(stats, weights)
+    - (weights.drills * stats.drills + exit_price(weights) * stats.belts
       + (weights.small or 1) * (SMALL_COSTS.tile * (tiles + way_tiles) + SMALL_COSTS.bend * bends + SMALL_COSTS.pole * poles_used))
       / job.reference_drills
 end
@@ -142,10 +182,23 @@ function auto.is_better(plan, other, weights)
 end
 
 local function offer(job, work, plan, check)
-  local entry = { plan = plan, value = rate_plan(job, work, plan, check.all.length) }
-  entry.is_shut, entry.is_island = read_check(check)
-  plan.is_shut, plan.is_island = entry.is_shut, entry.is_island
-  if auto.is_better(entry, work.best.plan and work.best, work.weights) then work.best = entry end
+  plan.is_shut, plan.is_island = read_check(check)
+  local function better(best, weights)
+    local entry = {
+      plan = plan, value = rate_plan(job, weights, plan, check.all.length), is_shut = plan.is_shut, is_island = plan.is_island,
+    }
+    return auto.is_better(entry, best.plan and best, weights) and entry or best
+  end
+  work.best = better(work.best, work.weights)
+  if work.other_weights then work.other_best = better(work.other_best, work.other_weights) end
+end
+
+-- The goal for the most output should never start with less than the plan that is best for the other
+-- goal.
+local function compare_goals(work)
+  local best, other = work.best, work.other_best
+  if other.plan and other.plan.stats.output > best.plan.stats.output and other.is_shut == best.is_shut
+    and other.is_island == best.is_island then work.best = other end
 end
 
 local function push(work, list)
@@ -290,6 +343,27 @@ function run.place_poles(job, work, task)
   return true
 end
 
+-- Rows that are best for other values can turn out better in the end. Returns the tasks that look
+-- for those, for what gave the best rows so far.
+local function list_others(work)
+  local list = {}
+  for i, other in ipairs(work.others) do
+    local count, seen = 0, {}
+    for _, search in ipairs(work.found) do
+      local task = search.task
+      if not seen[task] and count < other.most then
+        seen[task], count = true, count + 1
+        list[#list + 1] = {
+          kind = "rows", field = task.field, margin = task.margin, can_lead = task.can_lead,
+          may_end_early = task.may_end_early, is_sparse = task.is_sparse, values = other.values, group = i,
+        }
+      end
+    end
+  end
+  work.row_count = work.row_count + #list
+  return list
+end
+
 -- Finds rows for each direction, in a few variants, and finishes the best ones.
 function run.round(job, work, task)
   if not task.is_planned then
@@ -312,12 +386,17 @@ function run.round(job, work, task)
     return false
   end
   if not task.index then
-    task.index = 1
     for i, search in ipairs(work.found) do search.number = i end
     table.sort(work.found, function(a, b)
       if a.value ~= b.value then return a.value > b.value end
       return a.number < b.number
     end)
+    if work.others[1] and not task.has_others then
+      task.has_others = true
+      push(work, list_others(work))
+      return false
+    end
+    task.index = 1
   end
   local search = work.found[task.index]
   if search then
@@ -334,9 +413,10 @@ function run.round(job, work, task)
   return true
 end
 
--- Keeps rows that were found. kind: they are only compared with others of the same kind.
-local function add_found(work, search, kind)
-  search.kind = kind
+-- Keeps rows that were found. task: what found them. kind: they are only compared with others of the
+-- same kind.
+local function add_found(work, task, search, kind)
+  search.kind, search.task = kind, task
   work.top[kind] = max(work.top[kind] or 0, search.value)
   work.found[#work.found + 1] = search
 end
@@ -344,7 +424,7 @@ end
 function run.rows(job, work, task)
   if not task.search then
     local plan = work.pole_plans and work.pole_plans[task.field]
-    task.search = rows.new(job, job.fields[task.field], work.values, {
+    task.search = rows.new(job, job.fields[task.field], task.values or work.values, {
       margin = task.margin, can_lead = task.can_lead, may_end_early = task.may_end_early, poles = plan and plan.poles,
     })
     return false
@@ -355,13 +435,13 @@ function run.rows(job, work, task)
   local lines = search.r and (search.r - search.grid.y0) / search.grid.height or 0
   work.progress = max(work.progress, begin + (ROWS_PROGRESS - begin) * (work.rows_done + min(1, lines)) / work.row_count)
   if not is_done then return false, spent end
-  local kind = (task.may_end_early and 3 or 1) + (task.is_sparse and 4 or 0)
-  add_found(work, search, kind)
+  local kind = (task.may_end_early and 3 or 1) + (task.is_sparse and 4 or 0) + 8 * (task.group or 0)
+  add_found(work, task, search, kind)
   if search.with_leads then
     local other = {}
     for name, value in pairs(search) do other[name] = value end
     other.chosen, other.value = search.with_leads.chosen, search.with_leads.value
-    add_found(work, other, kind + 1)
+    add_found(work, task, other, kind + 1)
   end
   work.rows_done = work.rows_done + 1
   return true, spent
@@ -395,7 +475,7 @@ local function start_fill(job, work, task, pieces, placed)
     for key in pairs(auto_belts.tiles_of_poles(search, placed)) do taken[key] = true end
   end
   for key in pairs(task.kept) do taken[key] = true end
-  task.pockets = pockets.start(pocket_options(job, work.values, plan, search, task.ways), search.field, drills, pieces, taken)
+  task.pockets = pockets.start(pocket_options(job, search.values, plan, search, task.ways), search.field, drills, pieces, taken)
   task.pockets.leads = auto_belts.leads_of(task.plan)
   task.placed, task.stage = placed, "pockets"
 end
@@ -479,8 +559,9 @@ function stages.find_ways(job, work, task)
     task.stage = job.pipe and "lay_piped" or "lay"
     return false
   end
-  -- Different rows often end up the same.
-  local id = id_of(search, laid) .. (task.can_fill and "f" or "")
+  -- Different rows often end up the same. What a goal pays for output decides which single drills
+  -- they get later, so they are only left out for the same goal.
+  local id = id_of(search, laid) .. (task.can_fill and "f" or "") .. search.values.output
   if work.seen[id] then return true end
   work.seen[id] = true
   -- Keep the ways free, and the tiles that the leads start with.
@@ -497,7 +578,7 @@ function stages.find_ways(job, work, task)
     if belt.is_lead then first[geometry.key(search.grid, belt.last + 1, belt.y)] = true end
   end
   if job.pipe then
-    task.pockets = pockets.start(pocket_options(job, work.values, plan, search, task.ways), search.field, plan.drills, laid.pieces,
+    task.pockets = pockets.start(pocket_options(job, search.values, plan, search, task.ways), search.field, plan.drills, laid.pieces,
       auto_belts.find_taken(search, plan.drills, laid.pieces))
     for key in pairs(task.kept) do task.pockets.taken[key] = true end
     task.pockets.leads, task.pockets.has_only_leads = auto_belts.leads_of(plan), not task.can_fill
@@ -551,14 +632,18 @@ end
 
 -- Can the rows not beat the best plan any more, even if single drills reach much of the other ore?
 local function is_hopeless(job, work, task, tools)
-  local best, weights = work.best, work.weights
-  if not best.plan or best.is_shut or best.is_island then return false end
   local drills, _, belts = pockets.result(task.pockets)
   if not drills then return false end
-  local coverage = auto.reached(tools.measure(job, task.search.field, drills), weights)
-  local value = weights.output * belts.output / job.reference_output + weights.coverage * coverage
-    - (weights.drills * #drills + (weights.exit or BELT_PRICE * weights.output) * belts.belts) / job.reference_drills
-  return value + LEFT_VALUE * (weights.output + weights.coverage) * (1 - coverage) < best.value
+  local stats = tools.measure(job, task.search.field, drills)
+  stats.output = belts.output
+  local function falls_short(best, weights)
+    if not best.plan or best.is_shut or best.is_island then return false end
+    local coverage = auto.reached(stats, weights)
+    local value = weights.output * auto.output_of(stats, weights) / job.reference_output + weights.coverage * coverage
+      - (weights.drills * #drills + exit_price(weights) * belts.belts) / job.reference_drills
+    return value + LEFT_VALUE * (weights.output + weights.coverage) * (1 - coverage) < best.value
+  end
+  return falls_short(work.best, work.weights) and (not work.other_weights or falls_short(work.other_best, work.other_weights))
 end
 
 -- Reaches for the ore that the rows leave out, then powers the new drills.
@@ -743,7 +828,9 @@ function auto.step(job, work, tools)
   if not task then return true, 1 end
   local is_done, spent = run[task.kind](job, work, task, tools)
   if is_done then table.remove(work.tasks, index) end
-  return #work.tasks == 0, spent or STEP_WORK
+  if #work.tasks > 0 then return false, spent or STEP_WORK end
+  compare_goals(work)
+  return true, spent or STEP_WORK
 end
 
 return auto

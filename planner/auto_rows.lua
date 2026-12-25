@@ -9,6 +9,7 @@
 
 local geometry = require("planner.geometry")
 local existing = require("planner.existing")
+local lasting = require("planner.lasting")
 local pipes = require("planner.pipes")
 
 local rows = {}
@@ -17,7 +18,9 @@ local NORTH, EAST, SOUTH = 0, 4, 8
 local floor, ceil, min, max, abs, huge = math.floor, math.ceil, math.min, math.max, math.abs, math.huge
 
 -- Drills share the ore they reach, so a drill only counts for part of it.
-local SHARE_OF_ORE = 0.15
+local SHARE_OF_ORE = 0.35
+-- A drill that is done long before the others loses up to this share of what its output is worth.
+local PRICE_OF_RUNNING_OUT = 0.5
 -- A drill needs about this share of a pole.
 local POLES_PER_DRILL = 0.3
 -- Finding a way out for a part of a row that is shut in takes about this many belts and bends.
@@ -104,7 +107,11 @@ local function step_fit(search)
         if tiles >= spec.min_tiles
           and geometry.sum(grid, field.foreign_sums, x + first, y + first, x + last, y + last) == 0
           and not rows.touches_pipes(search, x, y, SOUTH) and not rows.touches_pipes(search, x, y, NORTH) then
-          search.fit[key] = tiles * share
+          -- One that soon runs out is worth less.
+          local time = geometry.sum(grid, field.time_sums, x + first, y + first, x + last, y + last)
+          local rate = spec.speed * tiles / time
+          search.fit[key] = tiles * share - PRICE_OF_RUNNING_OUT * search.values.output * rate / search.rate
+            * (1 - lasting.share_of_time(search.job, field, x, y, rate))
         end
       end
     end
