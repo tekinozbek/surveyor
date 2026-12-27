@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.1
+Date: 2026-12-27
+  Changes:
+    - The Auto layout now picks plans by their output until half of the ore is mined, not only on
+      the first day.
+    - The Woven pattern fills both sides of the belt, for more ore from the same drills on long
+      belts.
+  Bugfixes:
+    - Fixed underground belts that could be one tile too long next to a power pole, on ore that
+      needs a fluid.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.0
 Date: 2026-12-23
   Features:
