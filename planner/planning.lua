@@ -174,7 +174,7 @@ end
 local function start_ore(request, poles)
   local job = { kind = "ore-poles", jobs = {} }
   for i, pole in ipairs(poles) do
-    local own, problem = layout.start(with_pole(request, pole))
+    local own, problem = layout.start(with_pole(request, pole), job.jobs[1])
     if not own then return nil, problem end
     job.jobs[i] = own
   end

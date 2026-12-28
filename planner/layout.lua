@@ -1029,7 +1029,41 @@ local function step_ending(job)
   return spent
 end
 
-function layout.start(request)
+-- Reads the ore and the obstacles of a request into a job. Returns false and an error code if it can't.
+local function read_tiles(job, request)
+  local seen, time_total, wanted_time = {}, 0, request.mining_time or 1
+  job.ores, job.blocked, job.total_amount, job.total_tiles = {}, {}, 0, 0
+  for _, ore in ipairs(request.resources) do
+    local x, y = math.floor(ore.x), math.floor(ore.y)
+    local id = x * 4194304 + y -- the map is at most 2,000,000 tiles wide
+    local wanted = not ore.is_foreign and (request.allow_mixed or ore.name == job.target)
+    if wanted and not seen[id] then
+      seen[id] = true
+      local time = wanted_time
+      if type(time) == "table" then time = time[ore.name] or 1 end
+      if not is_positive(time) then return false, "bad-mining-time" end
+      local amount = math.max(1, ore.amount or 1)
+      job.ores[#job.ores + 1] = {
+        x = x, y = y, amount = amount, time = time, wanted = true,
+        needs_fluid = request.pipe and (not request.fluid_ores or request.fluid_ores[ore.name]) or nil,
+      }
+      job.total_tiles, job.total_amount = job.total_tiles + 1, job.total_amount + amount
+      time_total = time_total + time
+    elseif not wanted then
+      job.ores[#job.ores + 1] = { x = x, y = y, wanted = false }
+    end
+  end
+  if job.total_tiles == 0 then return false, "no-resources" end
+  for _, tile in ipairs(request.blocked or {}) do
+    job.blocked[#job.blocked + 1] = { x = math.floor(tile.x), y = math.floor(tile.y) }
+  end
+  job.mean_time = time_total / job.total_tiles
+  return true
+end
+
+-- like: a new job for the same ore and obstacles, such as with another pole, or nil. That saves
+-- reading them again.
+function layout.start(request, like)
   local problem = check(request)
   if problem then return nil, problem end
 
@@ -1055,41 +1089,23 @@ function layout.start(request)
       underground_distance = request.belt.underground and request.belt.underground_distance or nil,
     },
     pole = electric and { name = pole.name, size = pole.size, supply = pole.supply, wire = pole.wire } or nil,
-    unfit = {}, target = target, ores = {}, blocked = {}, existing = request.existing, fields = {}, turns = {},
-    total_amount = 0, total_tiles = 0, plans = {},
+    unfit = {}, target = target, existing = request.existing, fields = {}, turns = {},
+    plans = {},
   }
 
-  local seen, time_total = {}, 0
-  for _, ore in ipairs(request.resources) do
-    local x, y = math.floor(ore.x), math.floor(ore.y)
-    local id = x * 4194304 + y -- the map is at most 2,000,000 tiles wide
-    local wanted = not ore.is_foreign and (request.allow_mixed or ore.name == target)
-    if wanted and not seen[id] then
-      seen[id] = true
-      local time = request.mining_time or 1
-      if type(time) == "table" then time = time[ore.name] or 1 end
-      if not is_positive(time) then return nil, "bad-mining-time" end
-      local amount = math.max(1, ore.amount or 1)
-      job.ores[#job.ores + 1] = {
-        x = x, y = y, amount = amount, time = time, wanted = true,
-        needs_fluid = request.pipe and (not request.fluid_ores or request.fluid_ores[ore.name]) or nil,
-      }
-      job.total_tiles, job.total_amount = job.total_tiles + 1, job.total_amount + amount
-      time_total = time_total + time
-    elseif not wanted then
-      job.ores[#job.ores + 1] = { x = x, y = y, wanted = false }
-    end
-  end
-  if job.total_tiles == 0 then return nil, "no-resources" end
-  for _, tile in ipairs(request.blocked or {}) do
-    job.blocked[#job.blocked + 1] = { x = math.floor(tile.x), y = math.floor(tile.y) }
+  if like then
+    for _, name in ipairs({ "ores", "blocked", "total_amount", "total_tiles", "mean_time" }) do job[name] = like[name] end
+  else
+    local is_read
+    is_read, problem = read_tiles(job, request)
+    if not is_read then return nil, problem end
   end
 
   spec.min_tiles = math.max(1, math.min(job.total_tiles, math.floor(spec.span * spec.span * MIN_ORE_SHARE)))
 
   -- Rough size of a layout that carpets the patch, to put the score's terms on one scale.
   job.reference_drills = math.max(1, job.total_tiles / (spec.size * spec.size))
-  job.reference_output = job.reference_drills * spec.speed / (time_total / job.total_tiles)
+  job.reference_output = job.reference_drills * spec.speed / job.mean_time
   job.reference_belts = math.max(1, math.sqrt(job.total_tiles) / (2 * spec.size + 1))
 
   -- A pattern turned around has the same drills, but its belts leave on the other side, where

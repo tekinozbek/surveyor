@@ -1230,6 +1230,28 @@ test("ore that is gone while the menu is open is not an error", function()
   assert(session().problem == "no-resources" and session().plan)
 end)
 
+test("other options use the ore that was read before, unless it changed", function()
+  local world = planned()
+  local find, reads = world.surface.find_entities_filtered, 0
+  world.surface.find_entities_filtered = function(filter)
+    if filter.type == "resource" and not filter.invert then reads = reads + 1 end
+    return find(filter)
+  end
+  local function count_reads(goal)
+    reads = 0
+    world.choose("goal", goal)
+    return reads - 1 -- counting them finds them, too
+  end
+  assert(count_reads(2) == 0, "it reads the ore again")
+  table.remove(world.entities, 1)
+  assert(count_reads(1) > 0, "it does not see that ore is gone")
+  assert(count_reads(2) == 0)
+  game.tick = 5000
+  assert(count_reads(1) > 0, "it never looks again")
+  world.run()
+  assert(is_ready(world) and session().plan.stats.ore_tiles == #world.entities)
+end)
+
 test("leaving, being removed, and losing the surface all clean up", function()
   for _, event in ipairs({ "on_player_left_game", "on_player_changed_force", "on_pre_surface_deleted",
     "on_pre_surface_cleared", "on_player_removed" }) do

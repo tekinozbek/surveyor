@@ -172,7 +172,7 @@ local function make_request(player, current, options)
   local poles = drill.electric and get_poles(current, options) or {}
   local request, scope = survey.request(
     surface, current.area, current.target, current.allow_mixed, drill,
-    equipment.belt(force, options.belt, options.drill), poles, current.pipe, old_force(player, current), force)
+    equipment.belt(force, options.belt, options.drill), poles, current.pipe, old_force(player, current), force, current.scope)
   if not request then return nil, scope end
   request.goal, request.direction = options.goal, options.direction
   request.limit_to_belt = options.limit_to_belt

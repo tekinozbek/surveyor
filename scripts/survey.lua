@@ -19,6 +19,9 @@ local MISSED_DISTANCE = 28
 -- largest patches.
 local MAX_ORE_AREA = 40000
 
+-- How long to use the same ore again, in ticks: one minute.
+local ORE_TICKS = 3600
+
 -- Robots clear these out of the way.
 survey.clearable = { "tree", "simple-entity" }
 
@@ -50,7 +53,7 @@ local function new_chart(surface, force)
   return function(position)
     if not force then return true end
     local x, y = math.floor(position.x / 32), math.floor(position.y / 32)
-    local id = x .. "," .. y
+    local id = x * 131072 + y -- the map is at most 62,500 chunks wide
     if known[id] == nil then known[id] = force.is_chunk_charted(surface, { x = x, y = y }) end
     return known[id]
   end
@@ -153,9 +156,10 @@ function survey.blocked(surface, area, entity_names, old_force)
     local position = tile.position
     block(position.x, position.y)
   end
-  for _, entity in ipairs(surface.find_entities_filtered({ area = area })) do
+  -- Leaving out the ore here saves asking for the type of each tile of it.
+  for _, entity in ipairs(surface.find_entities_filtered({ area = area, type = "resource", invert = true })) do
     local kind = entity.type
-    if kind ~= "resource" and kind ~= "tile-ghost" and not MOBILE[kind] then
+    if kind ~= "tile-ghost" and not MOBILE[kind] then
       local prototype = kind == "entity-ghost" and entity.ghost_prototype or entity.prototype
       if survey.overlaps(layers, prototype.collision_mask.layers)
         and not survey.is_clearable(entity) and not entity.to_be_deconstructed()
@@ -296,12 +300,9 @@ function survey.signature(found)
   return table.concat(parts, "/")
 end
 
--- Builds the planner's request, apart from the player's layout choices. Also returns its
--- scope, which says what it looked at, or an error code if there is no request.
--- area: what the player selected. target: the ore to mine. pipe: only if it needs a fluid.
--- poles: the pole to use, or several for the planner to choose from. Empty if none is needed.
--- old_force: as for survey.blocked. force: only plan ore that this force has explored.
-function survey.request(surface, area, target, allow_mixed, drill, belt, poles, pipe, old_force, force)
+-- Reads the ore for a request. margin: how far around the ore to look for other ores.
+-- Returns nil and an error code if there is nothing to plan.
+local function read_ore(surface, area, target, allow_mixed, drill, margin, force)
   local categories = prototypes.entity[drill.name].resource_categories
   local resources, mining_time = {}, {}
   local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
@@ -339,8 +340,6 @@ function survey.request(surface, area, target, allow_mixed, drill, belt, poles, 
   if #resources == 0 then return nil, "no-resources" end
   if (x1 - x0 + 1) * (y1 - y0 + 1) > MAX_ORE_AREA then return nil, "too-far-apart" end
 
-  local margin = layout.margin(drill)
-  for _, pole in ipairs(poles) do margin = math.max(margin, layout.margin(drill, pole)) end
   local around = { { x0 - margin, y0 - margin }, { x1 + margin + 1, y1 + margin + 1 } }
 
   -- Other ores nearby, which drills must not reach. A mix has only the ores that the player selected.
@@ -353,18 +352,51 @@ function survey.request(surface, area, target, allow_mixed, drill, belt, poles, 
     end
   end
 
+  return {
+    resources = resources, mined = mined, mining_time = mining_time, fluid_ores = fluid_ores, around = around,
+    target = target, is_mixed = allow_mixed, drill = drill.name, margin = margin, tick = game.tick,
+    count = surface.count_entities_filtered({ area = around, type = "resource" }),
+  }
+end
+
+-- Can the ore from before be used again? Not if a tile is gone. That drills have taken some ore from
+-- the others since then makes next to no difference to a plan.
+local function is_still_there(surface, ore, target, allow_mixed, drill, margin)
+  return ore.target == target and ore.is_mixed == allow_mixed and ore.drill == drill.name and ore.margin == margin
+    and game.tick - ore.tick < ORE_TICKS
+    and surface.count_entities_filtered({ area = ore.around, type = "resource" }) == ore.count
+end
+
+-- Builds the planner's request, apart from the player's layout choices. Also returns its
+-- scope, which says what it looked at, or an error code if there is no request.
+-- area: what the player selected. target: the ore to mine. pipe: only if it needs a fluid.
+-- poles: the pole to use, or several for the planner to choose from. Empty if none is needed.
+-- old_force: as for survey.blocked. force: only plan ore that this force has explored.
+-- before: the scope of the last request for this selection, or nil. Reading thousands of tiles of
+-- ore takes a while, so that ore is used again if it is still there.
+function survey.request(surface, area, target, allow_mixed, drill, belt, poles, pipe, old_force, force, before)
+  local margin = layout.margin(drill)
+  for _, pole in ipairs(poles) do margin = math.max(margin, layout.margin(drill, pole)) end
+  local ore = before and before.ore
+  if not (ore and is_still_there(surface, ore, target, allow_mixed, drill, margin)) then
+    local problem
+    ore, problem = read_ore(surface, area, target, allow_mixed, drill, margin, force)
+    if not ore then return nil, problem end
+  end
+  local around = ore.around
+
   local names = { drill.name, belt.name }
   if belt.underground then names[#names + 1] = belt.underground end
   add_poles(names, poles)
   add_pipes(names, pipe)
   return {
-    resources = resources, blocked = survey.blocked(surface, around, names, old_force),
+    resources = ore.resources, blocked = survey.blocked(surface, around, names, old_force),
     existing = survey.existing(surface, around, belt, pipe, old_force),
-    target = target, allow_mixed = allow_mixed, mining_time = mining_time,
+    target = target, allow_mixed = allow_mixed, mining_time = ore.mining_time,
     drill = drill, belt = belt, pole = #poles == 1 and poles[1] or nil, poles = #poles > 1 and poles or nil,
-    pipe = pipe, fluid_ores = pipe and fluid_ores,
-  }, { area = around, selected = corners(area), ores = mined, belt = belt, pipe = pipe,
-    resources = resources, drill = drill }
+    pipe = pipe, fluid_ores = pipe and ore.fluid_ores,
+  }, { area = around, selected = corners(area), ores = ore.mined, belt = belt, pipe = pipe,
+    resources = ore.resources, drill = drill, ore = ore }
 end
 
 -- Can one drill mine all of these ores, with one fluid at most?

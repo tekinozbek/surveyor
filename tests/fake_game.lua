@@ -198,7 +198,8 @@ function fake.new()
     count_entities_filtered = function(filter)
       local found = 0
       for _, entity in ipairs(world.surface.find_entities_filtered(filter)) do
-        for _, name in ipairs(filter.name) do if entity.name == name then found = found + 1 end end
+        if not filter.name then found = found + 1 end
+        for _, name in ipairs(filter.name or {}) do if entity.name == name then found = found + 1 end end
       end
       return found
     end,
@@ -328,7 +329,7 @@ function fake.new()
     return object
   end
   rendering = { draw_sprite = draw, draw_circle = draw }
-  game = { surfaces = { surface }, get_player = function(index) return index == 1 and world.player or nil end }
+  game = { tick = 0, surfaces = { surface }, get_player = function(index) return index == 1 and world.player or nil end }
   script = {
     active_mods = { surveyor = "1.0.0" },
     raise_script_built = function(event) if world.on_built then world.on_built(event.entity) end end,
