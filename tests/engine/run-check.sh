@@ -9,6 +9,7 @@
 #   tests/engine/run-check.sh poles 9001   every drill and pole, the same way
 #   tests/engine/run-check.sh timing       how long planning takes on big patches
 #   tests/engine/run-check.sh patches 30   the same on real patches, and planning on after a save
+#   tests/engine/run-check.sh choice 60    the automatic pole on real patches: the same, and build them
 #
 # The second value is how many ticks to run after the build. Set FACTORIO to the game's folder
 # if it is somewhere else, and SPACE_AGE=false to test without Space Age.
@@ -41,7 +42,7 @@ printf '[path]\nread-data=%s\nwrite-data=%s\n' "$(native "$game/data")" "$(nativ
 run() {
   "$game/bin/x64/factorio" --config "$(native "$work/config.ini")" --mod-directory "$(native "$work/mods")" "$@" > "$work/log" 2>&1 || {
     tail -30 "$work/log"; exit 1; }
-  if [ "$check" = timing ] || [ "$check" = patches ]; then python "$here/timing-summary.py" "$(native "$work/log")"; fi
+  if [ "$check" = timing ] || [ "$check" = patches ] || [ "$check" = choice ]; then python "$here/timing-summary.py" "$(native "$work/log")"; fi
   if [ "$check" != timing ]; then grep -E 'CHECK|rror while' -A3 "$work/log" | grep -vE 'Checksum|^--|Running update' | sed 's/.*CHECK/CHECK/' | cut -c1-330; fi
 }
 run --create "$(native "$work/map.zip")"

@@ -4,6 +4,7 @@
 local geometry = require("planner.geometry")
 local lasting = require("planner.lasting")
 local layout = require("planner.layout")
+local planning = require("planner.planning")
 local wells = require("planner.wells")
 local support = require("tests.support")
 local real_patches = require("tests.patches")
@@ -1036,5 +1037,275 @@ test("drills that reach no uranium pass no acid on", function()
     if plan.stats.pipes == 0 then return plan.style .. " has no pipes" end
   end
 end)
+
+-- With several poles to choose from, all plans have to be sound for the pole that they say, and the
+-- best one of each style can't be worse than with one of the likely poles alone.
+local ALL_POLES = { support.poles.small, support.poles.medium, support.poles.big, support.poles.substation }
+
+local function without_choice(asked, pole)
+  local copy = {}
+  for key, value in pairs(asked) do copy[key] = value end
+  copy.poles, copy.pole = nil, pole
+  return copy
+end
+
+local function pole_called(name)
+  for _, pole in ipairs(ALL_POLES) do if pole.name == name then return pole end end
+end
+
+local function choice_request(changes)
+  local asked = request(changes)
+  asked.pole, asked.poles = nil, ALL_POLES
+  return asked
+end
+
+test_seeds("the automatic pole gives the best plan of the poles it tries", 24, 6, function(seed)
+  local random = support.noise(seed * 31)
+  local function pick(list) return list[math.floor(random() * #list) + 1] end
+  local asked = choice_request({
+    resources = patches[pick({ "crescent", "holes", "islands", "ragged", "round", "strip", "tiny" })],
+    drill = support.drills[pick({ "electric", "big" })], belt = support.belts[pick(sorted_keys(support.belts))],
+    direction = pick(DIRECTIONS), goal = pick({ "default", "output", "economy" }),
+    pipe = random() < 0.3 and support.pipe or nil, blocked = support.scattered_obstacles(seed * 5, pick({ 0, 0.03, 0.06 })),
+  })
+  local job, problem = planning.start(asked)
+  if not job then return problem end
+  while not planning.step(job, 1e6) do end
+  local result = planning.result(job)
+  local others = {}
+  for i, pole in ipairs({ support.poles.medium, support.poles.substation }) do
+    others[i] = layout.start(without_choice(asked, pole))
+    while not layout.step(others[i], 1e6) do end
+    others[i] = { job = others[i], result = layout.result(others[i]) }
+  end
+  if not result then
+    return (others[1].result or others[2].result) and "a pole alone has a plan, but the choice has none" or nil
+  end
+  local found = {}
+  for _, plan in ipairs(result.plans) do
+    local pole = pole_called(plan.pole)
+    if not pole then return "the plan doesn't say which pole it has" end
+    local fault = support.fault(without_choice(asked, pole), plan)
+    if fault then return plan.style .. " with " .. plan.pole .. ": " .. fault .. "\n" .. support.draw(plan) end
+    for _, entity in ipairs(plan.entities) do
+      if entity.kind == "pole" and entity.name ~= plan.pole then return "the plan has other poles than it says" end
+    end
+    found[plan.style] = plan
+  end
+  for _, other in ipairs(others) do
+    for _, plan in ipairs(other.result and other.result.plans or {}) do
+      local own = found[plan.style]
+      if not own then return plan.style .. " is missing" end
+      if own.pole ~= plan.pole and layout.is_better(other.job, plan, others[own.pole == support.poles.medium.name and 1 or 2].job, own) then
+        -- With the same value, the first pole stays.
+        return plan.style .. " is better with " .. plan.pole .. " than with " .. own.pole
+      end
+    end
+  end
+end)
+
+test("the automatic pole gives the same plan in steps, also after changing the layout", function()
+  local asked = choice_request({ resources = patches.ragged, blocked = support.scattered_obstacles(3, 0.05) })
+  local expected, job = planning.plan(asked), planning.start(asked)
+  planning.prefer(job, "auto")
+  local shown, last, count = nil, 0, 0
+  while not planning.step(job, 500) do
+    count = count + 1
+    if count % 40 == 0 then
+      local bad = find_unsaved(job)
+      if bad then return bad end
+    end
+    shown = shown or planning.partial(job, "auto")
+    if not shown then
+      local now = planning.progress(job, "auto")
+      if now < last or now > 1 then return "progress went from " .. last .. " to " .. now end
+      last = now
+    elseif count % 10 == 0 then
+      planning.prefer(job, layout.styles[count / 10 % #layout.styles + 1])
+    end
+  end
+  if not shown then return "the chosen layout is not shown before the others are done" end
+  local result = planning.result(job)
+  if #result.plans ~= #expected.plans then return "a layout is missing" end
+  for i, plan in ipairs(result.plans) do
+    if plan.pole ~= expected.plans[i].pole or support.draw(plan) ~= support.draw(expected.plans[i]) then return plan.style .. " differs" end
+  end
+end)
+
+local function names_of(poles)
+  local names = {}
+  for i, pole in ipairs(poles) do names[i] = pole.name end
+  return table.concat(names, " ")
+end
+
+test("only poles with a chance get a plan", function()
+  local ore, field = names_of(planning.poles_for_ore(ALL_POLES, 3)), names_of(planning.poles_for_wells(ALL_POLES))
+  if ore ~= "medium-electric-pole substation" then return "for ore: " .. ore end
+  if field ~= "medium-electric-pole big-electric-pole substation" then return "for wells: " .. field end
+  local balanced = { name = "balanced", size = 1, supply = 3, wire = 12 }
+  field = names_of(planning.poles_for_wells({ support.poles.small, balanced, support.poles.medium, { name = "huge", size = 3, supply = 20, wire = 40 } }))
+  if field ~= "balanced medium-electric-pole huge" then return "for wells, with other mods: " .. field end
+  -- One with a large area is no use if its wires are short.
+  local short = { name = "short", size = 1, supply = 8, wire = 3 }
+  ore = names_of(planning.poles_for_ore({ short, support.poles.small }, 3))
+  if ore ~= support.poles.small.name then return "with short wires: " .. ore end
+  if names_of(planning.poles_for_ore({ support.poles.big }, 3)) ~= support.poles.big.name then return "a big pole alone is left out" end
+end)
+
+test("a layout only fails for the automatic pole if no pole suits it", function()
+  if next(planning.misfits(choice_request())) then return "tight or woven doesn't fit" end
+  local asked = choice_request()
+  asked.poles = { support.poles.big, support.poles.substation }
+  if planning.misfits(asked).tight ~= "needs-small-pole" then return "tight fits big poles" end
+  asked.poles = {}
+  if select(2, planning.start(asked)) ~= "bad-pole" then return "no poles at all give no error" end
+end)
+
+for seed = 1, 12 do
+  add("the automatic pole powers a field of wells, seed " .. seed, seed <= 4, function()
+    local changes = seed % 3 == 0 and { blocked = support.scattered_obstacles(seed, 0.04) } or {}
+    if seed % 2 == 0 then changes.beacon, changes.beacons_each = support.beacon, seed % 4 == 0 and 2 or nil end
+    local asked = field_request(seed * 17, 2 + seed, changes)
+    asked.pole, asked.poles = nil, ALL_POLES
+    local job = assert(planning.start(asked))
+    local last = 0
+    repeat
+      local bad = seed <= 2 and find_unsaved(job)
+      if bad then return bad end
+      local now = planning.progress(job)
+      if now < last - 1e-9 or now > 1 then return "progress went from " .. last .. " to " .. now end
+      last = now
+    until planning.step(job, 20000)
+    local result, problem = planning.result(job)
+    if not result then return problem end
+    local plan = result.best
+    local fault = support.wells_fault(without_choice(asked, pole_called(plan.pole)), plan)
+    if fault then return plan.pole .. ": " .. fault .. "\n" .. support.draw(plan) end
+    for _, pole in ipairs(ALL_POLES) do
+      local other = wells.plan(without_choice(asked, pole))
+      if other and pole.name ~= "small-electric-pole" and other.best.stats.drills > plan.stats.drills then
+        return pole.name .. " powers more wells than " .. plan.pole
+      end
+    end
+    -- What is known about the pipes also counts for the next choice.
+    local again = planning.start(asked, result.routed)
+    if not again.current.stage and result.routed.pole == nil then return "the pipes are planned again" end
+  end)
+end
+
+test("changing between a pole and the automatic pole keeps the pipes", function()
+  local asked = field_request(5, 12)
+  local choice = field_request(5, 12)
+  choice.pole, choice.poles = nil, ALL_POLES
+  local expected = support.draw(planning.plan(choice).best)
+  local single = planning.start(asked)
+  for _ = 1, 20 do planning.step(single, 1) end
+  local job = planning.start(choice, nil, single)
+  if not job.current.stage and not job.current.work then return "the pipes start again for the automatic pole" end
+  for _ = 1, 20 do planning.step(job, 1) end
+  local back = planning.start(asked, nil, job)
+  if not back.stage and not back.work then return "the pipes start again for the single pole" end
+  while not planning.step(back, 1e6) do end
+  if support.draw(planning.result(back).best) ~= support.draw(wells.plan(asked).best) then return "the plan is different" end
+  job = planning.start(choice, planning.result(back).routed)
+  while not planning.step(job, 1e6) do end
+  if support.draw(planning.result(job).best) ~= expected then return "the automatic plan is different" end
+end)
+
+-- These know the right answer from planning with each pole alone, and don't use the planner's own
+-- way to compare. choose: plans a real patch with the automatic pole.
+local function choose(number, changes)
+  local patch = real_patches[number]
+  local ore, blocked = real_patches.read(patch)
+  local asked = choice_request({ resources = ore, blocked = blocked, target = patch.target, style = "auto" })
+  for key, value in pairs(changes or {}) do asked[key] = value end
+  return planning.plan(asked).best
+end
+
+test("the automatic pole takes substations where they reach more ore, on real patch 110", function()
+  -- Alone, medium poles reach 79% of the ore and substations 84%.
+  local plan = choose(110)
+  if plan.pole ~= "substation" or plan.stats.coverage < 0.82 then return plan.pole .. " reaches " .. plan.stats.coverage end
+end)
+
+test("the automatic pole takes the smaller pole if all else is the same, on real patch 52", function()
+  local plan = choose(52, { drill = support.drills.big, goal = "economy" })
+  if plan.pole ~= "medium-electric-pole" then return "it takes " .. plan.pole end
+end)
+
+test("the automatic pole takes long wires to get across water, on real patch 116", function()
+  -- Alone, the other poles only reach the ore on one side, which is 52%.
+  local plan = choose(116, { direction = "auto" })
+  if plan.pole ~= "big-electric-pole" or plan.stats.coverage < 0.8 then return plan.pole .. " reaches " .. plan.stats.coverage end
+end)
+
+test("long wires are only tried if the ore is split", function()
+  local function tries(blocked)
+    return #planning.start(choice_request({ resources = patches.islands, blocked = blocked })).jobs
+  end
+  local river, half = {}, {}
+  for y = -60, 60 do
+    for x = -7, 7 do
+      river[#river + 1] = { x = x, y = y }
+      if y > 0 then half[#half + 1] = { x = x, y = y } end
+    end
+  end
+  if tries(nil) ~= 2 or tries(half) ~= 2 then return "tried without need" end
+  if tries(river) ~= 3 then return "not tried across a river" end
+end)
+
+test("the automatic pole for wells: few small ones, or substations with beacons", function()
+  -- With beacons all around, substations leave more room for them than many small poles.
+  local wells_close = { { x = 0.5, y = 0.5, rate = 10 }, { x = 6.5, y = 0.5, rate = 10 } }
+  local asked = { wells = wells_close, jack = support.jack, pipe = support.pipe, poles = ALL_POLES }
+  local pole = planning.plan(asked).best.pole
+  if pole ~= "medium-electric-pole" then return "for two wells it takes " .. pole end
+  local far = { { x = 0.5, y = 0.5, rate = 10 }, { x = 60.5, y = 0.5, rate = 10 } }
+  asked.wells = far
+  local plan = planning.plan(asked).best
+  if plan.pole ~= "medium-electric-pole" and plan.pole ~= "big-electric-pole" then return "for far wells it takes " .. plan.pole end
+  local field_plan = { wells = real_patches[84].wells, blocked = select(2, real_patches.read(real_patches[84])),
+    jack = support.jack, pipe = support.pipe, poles = ALL_POLES, beacon = support.beacon }
+  pole = planning.plan(field_plan).best.pole
+  if pole ~= "substation" then return "with beacons it takes " .. pole end
+end)
+
+test("the automatic pole plans the pipes only once after the wells change", function()
+  local asked = field_request(5, 12)
+  asked.pole, asked.poles = nil, ALL_POLES
+  local few = field_request(5, 12)
+  few.pole, few.poles = nil, ALL_POLES
+  few.wells = { table.unpack(asked.wells, 1, 10) }
+  local function plan(changed, routed)
+    local job, count = planning.start(changed, routed), 0
+    repeat count = count + 1 until planning.step(job, 8000)
+    return planning.result(job), count
+  end
+  local before = plan(few)
+  local fresh, first = plan(asked)
+  local after, second = plan(asked, before.routed)
+  local _, third = plan(asked, after.routed)
+  if second > first * 1.1 then return second .. " steps after a change, not " .. first end
+  if third > first / 4 then return "the new pipes are not kept: " .. third .. " steps of " .. first end
+  if support.draw(after.best) ~= support.draw(fresh.best) then return "the plan is different" end
+end)
+
+for _, number in ipairs({ 1, 13, 22, 29, 46, 51, 61, 63, 88, 90, 101, 112, 116 }) do
+  add("no pole that is left out does much better, real patch " .. number, false, function()
+    local patch = real_patches[number]
+    local ore, blocked = real_patches.read(patch)
+    local asked = choice_request({
+      resources = ore, blocked = blocked, target = patch.target, allow_mixed = patch.is_mixed, direction = "auto", style = "auto",
+      pipe = patch.target == "uranium-ore" and support.pipe or nil,
+    })
+    local own = planning.plan(asked)
+    for _, pole in ipairs(ALL_POLES) do
+      local other = layout.plan(without_choice(asked, pole))
+      if other and (not own or other.best.score > own.best.score + 0.05 * math.abs(own.best.score) and not other.best.is_island) then
+        return pole.name .. " scores " .. other.best.score .. ", " .. own.best.pole .. " only " .. own.best.score
+      end
+    end
+  end)
+end
 
 return cases

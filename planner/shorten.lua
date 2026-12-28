@@ -212,7 +212,7 @@ local function go_on(job, state, gone, changed, measure)
   end
   local stats = count_again(job, field, list, plan.stats, measure)
   if not stats then return false end
-  state.plan = { style = plan.style, flow = plan.flow, entities = list, stats = stats, is_shorter = true }
+  state.plan = { style = plan.style, flow = plan.flow, entities = list, stats = stats, is_shorter = true, pole = plan.pole }
   state.check, state.through = start_check(job, field, state.plan), nil
   return true
 end

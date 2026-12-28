@@ -34,7 +34,7 @@ script.on_init(function()
     local g=game.create_random_generator(seed*977) local s=surface() local acid=seed%2==0 local ore=acid and "uranium-ore" or "iron-ore"
     for y=-12,12 do for x=-12,12 do if x*x+y*y<=150 then s.create_entity{name=ore,position={x+.5,y+.5},amount=100000} end end end
     junk(s,g,seed%3==0 and 26 or 11,{"belt","ug","split","drill","ins","pipe","pug","tank","chem","boil","mir","belt","ug"})
-    local req=survey.request(s,{{-24,-24},{24,24}},ore,false,equipment.drill(f,"electric-mining-drill"),equipment.belt(f,"transport-belt","electric-mining-drill"),equipment.pole("medium-electric-pole"),acid and pipe or nil)
+    local req=survey.request(s,{{-24,-24},{24,24}},ore,false,equipment.drill(f,"electric-mining-drill"),equipment.belt(f,"transport-belt","electric-mining-drill"),{equipment.pole("medium-electric-pole")},acid and pipe or nil)
     req.direction=({"north","east","south","west"})[seed%4+1] if not with then req.existing=nil end
     local r=layout.plan(req) if not r then nores=nores+1 else local plan=r.plans[seed%#r.plans+1] local c,e,rev,mix,out=finish(s,plan)
       if with then plans=plans+1 if mix>0 or rev~=e or not c then bad=bad+1 say("ORE",seed,plan.style,c,e,rev,mix,out) end elseif mix>0 then off=off+1 offmix=offmix+mix end end
@@ -45,7 +45,7 @@ script.on_init(function()
     local g=game.create_random_generator(seed*577) local s=surface() local list={}
     while #list<3+seed%6 do local x,y=g(-16,16),g(-16,16) local ok=true for _,o in ipairs(list) do if math.abs(o[1]-x)<4 and math.abs(o[2]-y)<4 then ok=false end end if ok then list[#list+1]={x,y} s.create_entity{name="crude-oil",position={x+.5,y+.5},amount=300000} end end
     junk(s,g,14,{"pipe","pug","tank","chem","boil","mir","turb"},function(x,y) for _,o in ipairs(list) do if math.abs(o[1]-x)<5 and math.abs(o[2]-y)<5 then return false end end return true end)
-    local req=survey.wells_request(s,{{-20,-20},{20,20}},"crude-oil",equipment.jack(f,"pumpjack"),equipment.pole("medium-electric-pole"),pipe,nil)
+    local req=survey.wells_request(s,{{-20,-20},{20,20}},"crude-oil",equipment.jack(f,"pumpjack"),{equipment.pole("medium-electric-pole")},pipe,nil)
     if not with then req.existing=nil end local r=wells.plan(req) if not r then nores=nores+1 else local c,e,rev,mix,out=finish(s,r.best)
       if with then plans=plans+1 if mix>0 or rev~=e or not c then bad=bad+1 say("OIL",seed,c,e,rev,mix,out) end elseif mix>0 then off=off+1 offmix=offmix+mix end end
     game.delete_surface(s) end end

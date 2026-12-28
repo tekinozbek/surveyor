@@ -15,6 +15,7 @@ local MIN_VISIBLE = 200 -- how much of the menu has to stay on the screen
 local EDGES = 130 -- the height of the title bar, the buttons and the space around them
 
 menu.mix = "mix" -- what the ore row sets for all ores at once
+menu.auto_pole = "auto" -- what the pole row sets to let the planner choose
 
 menu.styles = { "auto", "standard", "compact", "sparse", "tight", "woven" }
 menu.goals = { "default", "output", "economy" }
@@ -46,15 +47,19 @@ local function row(parent, caption)
   return parent
 end
 
-local function add_icons(parent, caption, option, names, selected)
-  row(parent, caption)
-  local icons = parent.add({ type = "table", column_count = BUTTONS_PER_ROW, style = "filter_slot_table" })
+local function fill_icons(icons, option, names, selected)
   for _, name in ipairs(names) do
     icons.add({
       type = "sprite-button", style = "slot_button", sprite = "entity/" .. name,
       toggled = name == selected, elem_tooltip = { type = "entity", name = name }, tags = tag(option, name),
     })
   end
+end
+
+local function add_icons(parent, caption, option, names, selected)
+  row(parent, caption)
+  local icons = parent.add({ type = "table", column_count = BUTTONS_PER_ROW, style = "filter_slot_table" })
+  fill_icons(icons, option, names, selected)
   return icons
 end
 
@@ -68,6 +73,17 @@ local function add_ores(parent, session)
       toggled = session.allow_mixed, tooltip = { "surveyor-menu.mix-tooltip" }, tags = tag("ore", menu.mix),
     })
   end
+end
+
+-- One button for each pole, after one that lets the planner choose.
+local function add_poles(parent, session, options)
+  row(parent, { "surveyor-menu.pole" })
+  local icons = parent.add({ type = "table", column_count = BUTTONS_PER_ROW, style = "filter_slot_table" })
+  icons.add({
+    type = "sprite-button", style = "slot_button", sprite = "virtual-signal/signal-A",
+    toggled = options.pole == menu.auto_pole, tooltip = { "surveyor-menu.auto-pole-tooltip" }, tags = tag("pole", menu.auto_pole),
+  })
+  fill_icons(icons, "pole", session.poles, options.pole)
 end
 
 -- A button for each module slot, next to each other like in the game's own machines. A click opens
@@ -127,7 +143,7 @@ local function rough(value)
 end
 
 -- Shows the same rows before there is a plan, so that the menu doesn't grow later.
-local function add_stats(parent, session)
+local function add_stats(parent, session, options)
   local stats = session.plan and session.plan.stats
   local grid = parent.add({ type = "table", column_count = 2 })
   grid.style.horizontal_spacing = 16
@@ -139,10 +155,16 @@ local function add_stats(parent, session)
     return function(from) return tostring(from[name] or 0) end
   end
   local function output(from) return { "surveyor-stats.per-second", number(from.output) } end
+  -- With a pole that the planner chose, say which.
+  local function poles(from)
+    local name = options.pole == menu.auto_pole and session.plan.pole
+    if not name then return tostring(from.poles or 0) end
+    return { "surveyor-stats.poles-of-kind", from.poles, prototypes.entity[name].localised_name }
+  end
   if session.plan and session.plan.style == "wells" or not session.plan and session.is_well then
     line("wells", function(from) return { "surveyor-stats.wells-in-use", from.drills, from.wells } end)
     line("pipes", count("pipes"))
-    line("poles", count("poles"))
+    line("poles", poles)
     if #session.beacons > 0 then line("beacons", count("beacons")) end
     line("output", output)
     return
@@ -155,7 +177,7 @@ local function add_stats(parent, session)
   line("drills", count("drills"))
   line("belts", count("belts"))
   line("full-belts", count("full_belts"), { "surveyor-stats.full-belts-tooltip" })
-  line("poles", count("poles"))
+  line("poles", poles)
   if session.needs_fluid then line("pipes", count("pipes")) end
   line("output", output)
   line("belt-use", function(from) return { "surveyor-stats.percent", number(from.belt_use * 100) } end)
@@ -339,7 +361,7 @@ function menu.show(player, session, options, location)
   if not session.is_well then add_icons(grid, { "surveyor-menu.belt" }, "belt", session.belts, options.belt) end
   if equipment.needs_power(options[machine])
     or menu.wants_beacons(session, options) and equipment.needs_power(options.beacon) then
-    add_icons(grid, { "surveyor-menu.pole" }, "pole", session.poles, options.pole)
+    add_poles(grid, session, options)
   end
   if session.is_well then
     add_beacon_choices(grid, session, options)
@@ -349,7 +371,7 @@ function menu.show(player, session, options, location)
   add_checks(body, session, options)
 
   add_separator(body)
-  add_stats(body, session)
+  add_stats(body, session, options)
   add_separator(body)
   add_status(body, session)
 

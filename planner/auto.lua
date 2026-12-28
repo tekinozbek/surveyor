@@ -129,6 +129,13 @@ function auto.output_of(stats, weights)
   return share * stats.lasting_output + (1 - share) * stats.output
 end
 
+-- What the poles of a plan take off its value next to a plan with poles of another size. Large
+-- poles power more, but they are in the way and take more to make, so each tile counts.
+function auto.price_of_poles(job, count, weights)
+  local size = job.pole and job.pole.size or 0
+  return (weights.small or 1) * SMALL_COSTS.pole * size * size * count / job.reference_drills
+end
+
 -- What makes one plan better than another here. Like the score, but with a higher price for
 -- belts, so that they get fuller. way_tiles: how many tiles of belt the player still needs to get
 -- out of the patch.

@@ -1,8 +1,7 @@
 -- One session per player: from selecting a patch to approving or cancelling.
 
-local layout = require("planner.layout")
 local missed = require("planner.missed")
-local wells = require("planner.wells")
+local planning = require("planner.planning")
 local equipment = require("scripts.equipment")
 local survey = require("scripts.survey")
 local preview = require("scripts.preview")
@@ -62,7 +61,9 @@ local function get_options(player, current)
     options[machine] = current.drills[#current.drills]
   end
   if not equipment.contains(current.belts, options.belt) then options.belt = current.belts[1] end
-  if not equipment.contains(current.poles, options.pole) then options.pole = equipment.default_pole(current.poles) end
+  if options.pole ~= menu.auto_pole and not equipment.contains(current.poles, options.pole) then
+    options.pole = equipment.default_pole(current.poles)
+  end
   -- The slots of a drill stay empty unless the player asks for modules. Those of a beacon don't.
   current.machine_modules = equipment.machine_modules(player.force, options[machine])
   local chosen = get_slots(options, "machine_module", current.is_well)
@@ -141,6 +142,14 @@ local function old_force(player, current)
   return current.replace and player.force or nil
 end
 
+-- The pole that the player chose, or all that the planner may choose from.
+local function get_poles(current, options)
+  if options.pole ~= menu.auto_pole then return { equipment.pole(options.pole) } end
+  local list = {}
+  for i, name in ipairs(current.poles) do list[i] = equipment.pole(name) end
+  return list
+end
+
 -- What to plan: a request for the layout or the wells planner, and its scope. Returns nil and
 -- an error code if there is nothing to plan.
 local function make_request(player, current, options)
@@ -154,16 +163,16 @@ local function make_request(player, current, options)
     end
     local needs_pole = jack.electric or beacon and beacon.electric
     local request, scope = survey.wells_request(
-      surface, current.area, current.target, jack, needs_pole and equipment.pole(options.pole) or nil,
+      surface, current.area, current.target, jack, needs_pole and get_poles(current, options) or {},
       current.pipe, beacon, old_force(player, current), current.added_wells, force)
     if request then request.beacons_each = BEACONS_EACH[options.beacons_each] end
     return request, scope
   end
   local drill = equipment.drill(force, options.drill, in_slots(options.drill_modules, options.drill))
-  local pole = drill.electric and equipment.pole(options.pole) or nil
+  local poles = drill.electric and get_poles(current, options) or {}
   local request, scope = survey.request(
     surface, current.area, current.target, current.allow_mixed, drill,
-    equipment.belt(force, options.belt, options.drill), pole, current.pipe, old_force(player, current), force)
+    equipment.belt(force, options.belt, options.drill), poles, current.pipe, old_force(player, current), force)
   if not request then return nil, scope end
   request.goal, request.direction = options.goal, options.direction
   request.limit_to_belt = options.limit_to_belt
@@ -195,14 +204,14 @@ local function start_planning(player, current)
       get_surface(current), player.force, current.area, current.target, current.added_wells,
       MAX_WELLS - #request.wells, old_force(player, current)) or nil
     if request and current.is_well then
-      current.job, problem = wells.start(request, current.result and current.result.routed, unfinished)
+      current.job, problem = planning.start(request, current.result and current.result.routed, unfinished)
     elseif request then
       -- Don't work on anything if the chosen layout can't be the result.
-      current.misfits = layout.misfits(request)
+      current.misfits = planning.misfits(request)
       current.performance = performance_of(request.drill)
       problem = current.misfits[options.style]
-      if not problem then current.job, problem = layout.start(request) end
-      if current.job then layout.prefer(current.job, options.style) end
+      if not problem then current.job, problem = planning.start(request) end
+      if current.job then planning.prefer(current.job, options.style) end
     end
     current.problem = problem
   end)
@@ -291,16 +300,12 @@ function session.start(player, surface, area)
   start_planning(player, current)
 end
 
-local function planner_for(job)
-  return job.kind == "wells" and wells or layout
-end
-
 -- Is the last result better than the plan on screen? The Auto layout shows its own plan first,
 -- and takes one of the other layouts if that turns out better.
 local function found_better(current, options)
   if not current.has_all_layouts or options.style ~= "auto" or not current.result or not current.plan then return false end
   for _, plan in ipairs(current.result.plans) do
-    if plan.style == "auto" then return plan.made_from ~= current.plan.made_from end
+    if plan.style == "auto" then return plan.made_from ~= current.plan.made_from or plan.pole ~= current.plan.pole end
   end
   return false
 end
@@ -310,25 +315,24 @@ end
 local function advance(player, current, budget)
   -- The options were checked when the job started. Doing that each tick would take too long.
   local job, options = current.job, storage.options[player.index]
-  local planner = planner_for(job)
-  local is_done = planner.step(job, budget)
+  local is_done = planning.step(job, budget)
   if not current.is_stale and not is_done then return end
   local result, problem
   if is_done then
     current.job = nil
-    result, problem = planner.result(job)
-  elseif planner == layout then
-    result = layout.partial(job, options.style)
+    result, problem = planning.result(job)
+  else
+    result = planning.partial(job, options.style)
   end
   current.result = result or current.result
-  current.has_all_layouts = is_done and result ~= nil and planner == layout
+  current.has_all_layouts = is_done and result ~= nil and not current.is_well
   if not current.is_stale and not found_better(current, options) then return end
   if is_done then current.problem = problem end
   if result then show_plan(player, current) end
   if is_done or result then
     menu.show(player, current, options)
   else
-    menu.progress(player, planner.progress(job, options.style))
+    menu.progress(player, planning.progress(job, options.style))
   end
 end
 
@@ -399,7 +403,7 @@ end
 local function show_menu(player, current, options)
   menu.show(player, current, options)
   if current.job and current.is_stale then
-    menu.progress(player, layout.progress(current.job, options.style))
+    menu.progress(player, planning.progress(current.job, options.style))
   end
 end
 
@@ -413,9 +417,9 @@ local function go_on(player, current)
     current.job, current.is_stale, current.problem = nil, true, misfit
   elseif current.job then
     current.problem, current.is_stale = nil, true
-    layout.prefer(current.job, options.style)
+    planning.prefer(current.job, options.style)
     guarded(current, function()
-      local result = layout.partial(current.job, options.style)
+      local result = planning.partial(current.job, options.style)
       current.result = result or current.result
       if result then show_plan(player, current) end
     end)

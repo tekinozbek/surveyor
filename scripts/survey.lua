@@ -279,6 +279,10 @@ local function add_pipes(names, pipe)
   if pipe.underground then names[#names + 1] = pipe.underground end
 end
 
+local function add_poles(names, poles)
+  for _, pole in ipairs(poles) do names[#names + 1] = pole.name end
+end
+
 -- Text that differs whenever something was built or removed that new belts or pipes could
 -- connect to. found: from survey.existing.
 function survey.signature(found)
@@ -295,8 +299,9 @@ end
 -- Builds the planner's request, apart from the player's layout choices. Also returns its
 -- scope, which says what it looked at, or an error code if there is no request.
 -- area: what the player selected. target: the ore to mine. pipe: only if it needs a fluid.
+-- poles: the pole to use, or several for the planner to choose from. Empty if none is needed.
 -- old_force: as for survey.blocked. force: only plan ore that this force has explored.
-function survey.request(surface, area, target, allow_mixed, drill, belt, pole, pipe, old_force, force)
+function survey.request(surface, area, target, allow_mixed, drill, belt, poles, pipe, old_force, force)
   local categories = prototypes.entity[drill.name].resource_categories
   local resources, mining_time = {}, {}
   local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
@@ -334,7 +339,8 @@ function survey.request(surface, area, target, allow_mixed, drill, belt, pole, p
   if #resources == 0 then return nil, "no-resources" end
   if (x1 - x0 + 1) * (y1 - y0 + 1) > MAX_ORE_AREA then return nil, "too-far-apart" end
 
-  local margin = layout.margin(drill, pole)
+  local margin = layout.margin(drill)
+  for _, pole in ipairs(poles) do margin = math.max(margin, layout.margin(drill, pole)) end
   local around = { { x0 - margin, y0 - margin }, { x1 + margin + 1, y1 + margin + 1 } }
 
   -- Other ores nearby, which drills must not reach.
@@ -348,13 +354,14 @@ function survey.request(surface, area, target, allow_mixed, drill, belt, pole, p
 
   local names = { drill.name, belt.name }
   if belt.underground then names[#names + 1] = belt.underground end
-  if pole then names[#names + 1] = pole.name end
+  add_poles(names, poles)
   add_pipes(names, pipe)
   return {
     resources = resources, blocked = survey.blocked(surface, around, names, old_force),
     existing = survey.existing(surface, around, belt, pipe, old_force),
     target = target, allow_mixed = allow_mixed, mining_time = mining_time,
-    drill = drill, belt = belt, pole = pole, pipe = pipe, fluid_ores = pipe and fluid_ores,
+    drill = drill, belt = belt, pole = #poles == 1 and poles[1] or nil, poles = #poles > 1 and poles or nil,
+    pipe = pipe, fluid_ores = pipe and fluid_ores,
   }, { area = around, selected = corners(area), ores = mined, belt = belt, pipe = pipe,
     resources = resources, drill = drill }
 end
@@ -432,8 +439,8 @@ function survey.missed_wells(surface, force, area, target, added, most, old_forc
 end
 
 -- Builds the request for planner/wells.lua, and its scope like above. added: positions of
--- wells outside the area to use as well. force: only plan wells that this force has explored.
-function survey.wells_request(surface, area, target, jack, pole, pipe, beacon, old_force, added, force)
+-- wells outside the area to use as well. poles: like above. force: only plan wells that this force has explored.
+function survey.wells_request(surface, area, target, jack, poles, pipe, beacon, old_force, added, force)
   local list = {}
   local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
   for _, entity in ipairs((find_wells(surface, area, target, added, force))) do
@@ -452,10 +459,13 @@ function survey.wells_request(surface, area, target, jack, pole, pipe, beacon, o
   end
   if #list == 0 then return nil, "no-resources" end
   local names = { jack.name }
-  if pole then names[#names + 1] = pole.name end
+  add_poles(names, poles)
   if beacon then names[#names + 1] = beacon.name end
   add_pipes(names, pipe)
-  local request = { wells = list, jack = jack, pole = pole, pipe = pipe, beacon = beacon }
+  local request = {
+    wells = list, jack = jack, pole = #poles == 1 and poles[1] or nil, poles = #poles > 1 and poles or nil,
+    pipe = pipe, beacon = beacon,
+  }
   local margin = jack.size + 2 + wells.margin(request)
   local around = {
     { math.floor(x0) - margin, math.floor(y0) - margin }, { math.ceil(x1) + margin, math.ceil(y1) + margin },

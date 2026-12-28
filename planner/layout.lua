@@ -819,7 +819,7 @@ local function build_plan(job, field, style, work, placed, stats)
   end
   for _, pole in ipairs(placed) do add("pole", job.pole.name, pole.x, pole.y, spec.pole_size) end
   stats.poles, stats.belt_tiles = #placed, #pieces
-  return { style = style, flow = flow, stats = stats, entities = entities }
+  return { style = style, flow = flow, stats = stats, entities = entities, pole = job.pole and job.pole.name }
 end
 
 -- Lays the belts of a pattern: one straight belt for each row.
@@ -1271,6 +1271,24 @@ local function find_turn(job, style)
   for i, turn in ipairs(job.turns) do
     if turn.style == style then return i, turn end
   end
+end
+
+-- Is this style done, or not to be planned at all?
+function layout.has_finished(job, style)
+  return find_turn(job, style) == nil
+end
+
+-- Is `plan` better than `other`, a plan of the same style and patch for another pole? job,
+-- other_job: the jobs that they come from. other: can be nil.
+function layout.is_better(job, plan, other_job, other)
+  local weights = (plan.style == "auto" and AUTO_WEIGHTS or WEIGHTS)[job.goal]
+  local function entry(from, own)
+    return {
+      value = score(from, own.stats, weights) - auto.price_of_poles(from, own.stats.poles, weights),
+      is_shut = own.is_shut, is_island = own.is_island,
+    }
+  end
+  return auto.is_better(entry(job, plan), other and entry(other_job, other), weights)
 end
 
 -- Works on this style before the others.

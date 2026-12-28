@@ -37,7 +37,7 @@ script.on_init(function()
     local drill=equipment.drill(f,d)
     local pole=drill.electric and equipment.pole(({"substation","big-electric-pole","medium-electric-pole"})[n%3+1]) or nil
     local belt=equipment.belt(f,"transport-belt",d)
-    local req,err=survey.request(s,area,"iron-ore",false,drill,belt,pole)
+    local req,err=survey.request(s,area,"iron-ore",false,drill,belt,{pole})
     assert(req,err) req.direction=dir req.style=({"compact","standard","sparse","compact"})[di%4+1] if n%2==0 then req.style="compact" end
     local res,e2=layout.plan(req)
     assert(res,e2)

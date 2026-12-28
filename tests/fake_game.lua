@@ -27,7 +27,7 @@ local BUILDING = { layers = { object = true, player = true, water_tile = true } 
 
 local function entity_prototype(name, kind, fields)
   local base = {
-    name = name, type = kind, hidden = false, tile_width = 1, tile_height = 1, collision_mask = BUILDING,
+    name = name, localised_name = { "entity-name." .. name }, type = kind, hidden = false, tile_width = 1, tile_height = 1, collision_mask = BUILDING,
     items_to_place_this = { { name = name, count = 1 } }, electric_energy_source_prototype = MISSING,
     effect_receiver = MISSING, drops_full_belt_stacks = MISSING, related_underground_belt = MISSING,
     vector_to_place_result = MISSING, resource_category = MISSING, allowed_effects = MISSING,

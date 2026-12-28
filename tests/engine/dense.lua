@@ -40,7 +40,7 @@ script.on_init(function()
     local drill=equipment.drill(f,d)
     local pole=drill.electric and equipment.pole(pn) or nil
     local belt=equipment.belt(f,"fast-transport-belt",d)
-    local req,err=survey.request(s,area,"iron-ore",false,drill,belt,pole)
+    local req,err=survey.request(s,area,"iron-ore",false,drill,belt,{pole})
     assert(req,err) req.direction=dir req.style=style req.goal="output"
     local res,e2=layout.plan(req)
     assert(res,e2)

@@ -119,7 +119,7 @@ test("the export command shows what was planned as text", function()
   world.fire("surveyor-export")
   world.fire("surveyor-export")
   assert(#world.screen.children == 2, "expected the menu and one export window")
-  local again = require("planner.layout").plan(world.exported.request).best
+  local again = require("planner.planning").plan(world.exported.request).best
   assert(again.stats.output == plan.stats.output and #again.entities == #plan.entities, "the exported patch plans differently")
   local frame = world.screen["surveyor-export"]
   assert(frame.children[2].text == "encoded json")
@@ -1010,7 +1010,7 @@ test("the survey sees everything that a plan can reach, also with a wide drill",
     patch(world, "iron-ore", 0, 0, 5)
     for x = 5, 40 do world.add("stone-wall", x, 0) end
     local request = survey.request(world.surface, { { -9, -9 }, { 9, 9 } }, "iron-ore", false, drill,
-      support.belts.yellow, support.poles.substation)
+      support.belts.yellow, { support.poles.substation })
     local farthest = 0
     for _, tile in ipairs(request.blocked) do farthest = math.max(farthest, tile.x) end
     assert(farthest >= 5 + layout.margin(drill, support.poles.substation), "sees only up to " .. farthest)
@@ -1229,7 +1229,7 @@ test("every text the menu uses is in the locale file", function()
     end
   end
   walk(world.screen)
-  for _, file in ipairs({ "scripts/session.lua", "planner/wells.lua", "planner/layout.lua", "scripts/survey.lua", "scripts/menu.lua" }) do
+  for _, file in ipairs({ "scripts/session.lua", "planner/wells.lua", "planner/layout.lua", "planner/planning.lua", "scripts/survey.lua", "scripts/menu.lua" }) do
     for line in io.lines(file) do
       for key in line:gmatch('"(surveyor%-%a+%.[%w%-_]+)"') do
         if key:sub(-1) ~= "." then assert(known[key], "missing " .. key) end
@@ -1239,7 +1239,7 @@ test("every text the menu uses is in the locale file", function()
   -- Every error code there is, which each need a text or the general one.
   local codes = { "no-resources", "no-layout", "internal", "style-does-not-fit", "needs-small-pole",
     "needs-longer-tunnel", "needs-odd-drill", "no-fluid" }
-  for _, file in ipairs({ "planner/wells.lua", "planner/layout.lua", "scripts/survey.lua" }) do
+  for _, file in ipairs({ "planner/wells.lua", "planner/layout.lua", "planner/planning.lua", "scripts/survey.lua" }) do
     for line in io.lines(file) do
       for code in line:gmatch('"([%a]+%-[%a%-]+)"') do
         if line:find("return") and not code:find("^surveyor") then codes[#codes + 1] = code end
@@ -1252,6 +1252,89 @@ test("every text the menu uses is in the locale file", function()
     local shown = world.screen["surveyor-menu"].panel.body.status.children[3].caption[1]
     assert(known[shown] and shown:find("^surveyor%-problem"), code .. " shows " .. tostring(shown))
   end
+end)
+
+test("the automatic pole is off at first, and shows which pole it chose", function()
+  local world = planned()
+  assert(storage.options[1].pole ~= "auto" and not world.find("pole", "auto").toggled)
+  world.click("pole", "auto")
+  assert(session().job and session().is_stale and world.visible() > 0, "the old preview went away")
+  world.run()
+  assert(storage.options[1].pole == "auto" and world.find("pole", "auto").toggled and not session().problem, session().problem)
+  local plan, shown = session().plan, nil
+  local function look(parent)
+    for _, child in ipairs(parent.children) do
+      if type(child.caption) == "table" and child.caption[1] == "surveyor-stats.poles-of-kind" then shown = child.caption end
+      look(child)
+    end
+  end
+  look(world.screen)
+  assert(shown and shown[2] == plan.stats.poles and shown[3][1] == "entity-name." .. plan.pole, "the menu doesn't say which pole")
+  for style = 1, 6 do
+    world.choose("style", style)
+    local problem = session().problem
+    -- The drill that is chosen first is too large for Woven with these belts.
+    assert(not session().job and (not problem or problem == "needs-longer-tunnel"), "layout " .. style .. ": " .. tostring(problem))
+  end
+  world.choose("style", 1)
+  world.click("approve")
+  local poles = 0
+  for _, ghost in ipairs(world.ghosts()) do if ghost.options.inner_name == plan.pole then poles = poles + 1 end end
+  assert(poles == plan.stats.poles and #world.ghosts() == #plan.entities)
+end)
+
+test("the automatic pole only takes poles that can be made", function()
+  local world = fake.new()
+  world.locked["medium-electric-pole"], world.locked["substation"], world.locked["big-electric-pole"] = true, true, true
+  patch(world, "iron-ore", 0, 0, 9)
+  world.select(-12, -12, 12, 12)
+  world.click("pole", "auto")
+  world.run()
+  assert(session().plan.pole == "small-electric-pole" and not session().problem)
+end)
+
+test("the automatic pole works for oil, beacons, burner drills and the export", function()
+  local world = oil_field()
+  world.run()
+  world.click("pole", "auto")
+  world.run()
+  assert(session().plan.pole and session().plan.stats.drills == 5 and not session().problem)
+  assert(session().result.routed, "the pipes are lost")
+  world.choose("beacons_each", 3)
+  for _ = 1, 3 do world.fire("on_tick") end
+  world.click("pole", "medium-electric-pole")
+  world.fire("on_tick")
+  world.click("pole", "auto")
+  world.run()
+  assert(session().plan.stats.beacons > 0 and not session().problem and not world.logged, world.logged)
+  local plan = session().plan
+  world.fire("surveyor-export")
+  assert(#world.exported.request.poles == 4 and not world.exported.request.pole)
+  local again = require("planner.planning").plan(world.exported.request).best
+  assert(again.pole == plan.pole and #again.entities == #plan.entities, "the exported field plans differently")
+  world.click("cancel")
+  patch(world, "iron-ore", 60, 0, 6)
+  world.select(50, -10, 70, 10)
+  world.click("drill", "burner-mining-drill")
+  world.run()
+  assert(not session().problem and session().plan.stats.poles == 0 and not session().plan.pole)
+  world.click("drill", "electric-mining-drill")
+  world.run()
+  assert(session().plan.pole and not session().problem)
+end)
+
+test("new modules in the drills keep the plans of the automatic pole", function()
+  local world = planned()
+  world.click("pole", "auto")
+  world.run()
+  local before = session().plan
+  world.pick("machine_module", "speed-module", 1)
+  world.fire("on_tick")
+  world.pick("machine_module", "none", 1)
+  assert(not session().job and session().plan.pole == before.pole and #session().plan.entities == #before.entities)
+  world.pick("machine_module", "speed-module", 1)
+  world.run()
+  assert(not session().problem and session().plan.stats.output > before.stats.output)
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

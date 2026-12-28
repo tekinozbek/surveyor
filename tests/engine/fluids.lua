@@ -28,13 +28,13 @@ script.on_init(function()
   for _,d in ipairs{"electric-mining-drill","big-mining-drill"} do if prototypes.entity[d] then for _,st in ipairs{"p"} do for _,dir in ipairs{"north","east","south","west"} do
     local s=surface() for y=-14,14 do for x=-14,14 do if x*x+y*y<=196 then s.create_entity{name="uranium-ore",position={x+.5,y+.5},amount=100000} end end end
     s.set_tiles{{name="water",position={0,0}},{name="water",position={1,0}},{name="water",position={0,1}},{name="water",position={1,1}}}
-    local req,err=survey.request(s,{{-24,-24},{24,24}},"uranium-ore",false,equipment.drill(f,d,({north={"speed-module","none","productivity-module-3"},east={"productivity-module-3","productivity-module-3","productivity-module-3"},south={"none","efficiency-module"}})[dir]),equipment.belt(f,"transport-belt",d),equipment.pole("medium-electric-pole"),pipe)
+    local req,err=survey.request(s,{{-24,-24},{24,24}},"uranium-ore",false,equipment.drill(f,d,({north={"speed-module","none","productivity-module-3"},east={"productivity-module-3","productivity-module-3","productivity-module-3"},south={"none","efficiency-module"}})[dir]),equipment.belt(f,"transport-belt",d),{equipment.pole("medium-electric-pole")},pipe)
     assert(req,err) req.direction=dir local r,e=layout.plan(req) assert(r,e) finish(s,r.best,"uranium "..d.." "..dir.." "..r.best.style)
   end end end end
   do -- uranium on both sides of copper: the drills on copper pass no acid on
     for _,dir in ipairs{"east","south"} do local s=surface()
       for y=-9,9 do for x=-20,20 do s.create_entity{name=math.abs(x)>8 and "uranium-ore" or "copper-ore",position={x+.5,y+.5},amount=100000} end end
-      local req,err=survey.request(s,{{-24,-24},{24,24}},"uranium-ore",true,equipment.drill(f,"electric-mining-drill"),equipment.belt(f,"fast-transport-belt","electric-mining-drill"),equipment.pole("medium-electric-pole"),pipe)
+      local req,err=survey.request(s,{{-24,-24},{24,24}},"uranium-ore",true,equipment.drill(f,"electric-mining-drill"),equipment.belt(f,"fast-transport-belt","electric-mining-drill"),{equipment.pole("medium-electric-pole")},pipe)
       assert(req,err) req.direction=dir local r,e=layout.plan(req) assert(r,e) finish(s,r.best,"uranium and copper "..dir.." "..r.best.style) end
     say("can mix",survey.can_mix{"iron-ore","uranium-ore"},"mix picture",helpers.is_valid_sprite_path(shared.mix_sprite))
     local s=surface() for i=0,5 do s.create_entity{name="crude-oil",position={i*15-40+.5,.5},amount=300000} end s.create_entity{name="pumpjack",position={-9.5,.5},force=f}
@@ -50,7 +50,7 @@ script.on_init(function()
     local inside=({{"none","none"},{"speed-module-3","productivity-module"},{"none","productivity-module-3"}})[seed%3+1]
     local beacon=seed>3 and equipment.beacon(f,"beacon",({{"speed-module","efficiency-module"},{"efficiency-module-3","speed-module-3"},{"none","efficiency-module"}})[math.floor(seed/4)],"pumpjack",inside) or nil
     local pole=({"medium-electric-pole","small-electric-pole","big-electric-pole","substation"})[seed%4+1]
-    local req,err=survey.wells_request(s,{{-24,-24},{24,24}},"crude-oil",equipment.jack(f,"pumpjack",inside),equipment.pole(pole),pipe,beacon) assert(req,err) req.beacons_each=eachs[seed%4+1] or nil
+    local req,err=survey.wells_request(s,{{-24,-24},{24,24}},"crude-oil",equipment.jack(f,"pumpjack",inside),{equipment.pole(pole)},pipe,beacon) assert(req,err) req.beacons_each=eachs[seed%4+1] or nil
     local r,e=wells.plan(req) assert(r,e) finish(s,r.best,"oil "..seed.." wells "..r.best.stats.drills.."/"..r.best.stats.wells) end
 end)
 local D={[0]={0,-1},[4]={1,0},[8]={0,1},[12]={-1,0}}

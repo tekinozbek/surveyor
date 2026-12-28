@@ -229,7 +229,7 @@ local function build_plan(job, network, placed, placed_beacons)
   add("beacon", job.beacon, placed_beacons)
   add("pole", job.pole, placed)
   return {
-    style = "wells", entities = entities,
+    style = "wells", entities = entities, pole = job.pole and job.pole.name,
     stats = {
       drills = #job.jacks, wells = job.total, pipes = count, poles = #placed, beacons = #placed_beacons,
       short_of_beacons = short, output = rate, without_power = job.without_power,

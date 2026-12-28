@@ -18,6 +18,10 @@ You only see equipment that you can already make.
 ## Ore
 
 - Choose the drill, the belt and the power pole.
+- The button with the letter A in the pole row picks the pole for you. Surveyor plans with the best
+  1x1 pole and the best larger one, and keeps the better plan. If water splits the ore, it also tries
+  the pole with the longest wire. The menu shows which pole it chose. Planning takes about twice as
+  long, or three times with the third pole.
 - Pick a module for each slot of the drills, or leave it empty. The output counts them.
 - **Layout** is the pattern of the drills. **Standard**, **Compact** and **Sparse** have straight
   rows. **Tight** and **Woven** fit more drills, but they need small or medium poles.
@@ -39,6 +43,7 @@ You only see equipment that you can already make.
 ## Oil
 
 - Every well gets a pumpjack, joined by as few pipes as Surveyor can find.
+- The button with the letter A in the pole row picks the pole here too. It takes hardly any extra time.
 - Pick a module for each slot of the pumpjacks, or leave it empty.
 - If there are more wells close by that you did not select, the menu tells you, and a button adds
   them to the plan.

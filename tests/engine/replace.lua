@@ -50,7 +50,7 @@ script.on_init(function()
     junk(s,g,26,kinds)
     -- The second plan goes over the first one, with another drill and direction.
     for round=1,2 do local d=({"electric-mining-drill",prototypes.entity["big-mining-drill"] and "big-mining-drill" or "electric-mining-drill"})[(seed+round)%2+1]
-      local req,scope=survey.request(s,{{-24,-24},{24,24}},ore,false,equipment.drill(f,d,{"speed-module"}),equipment.belt(f,"transport-belt",d),equipment.pole("medium-electric-pole"),acid and pipe or nil,f)
+      local req,scope=survey.request(s,{{-24,-24},{24,24}},ore,false,equipment.drill(f,d,{"speed-module"}),equipment.belt(f,"transport-belt",d),{equipment.pole("medium-electric-pole")},acid and pipe or nil,f)
       req.direction=({"north","east","south","west"})[(seed+round)%4+1] local r=layout.plan(req)
       if not r then say("no layout",seed,round) else local wrong={} count("ore round "..round,wrong,build_over(s,r.plans[seed%#r.plans+1],scope,wrong)) end end
     game.delete_surface(s) end
@@ -58,7 +58,7 @@ script.on_init(function()
     while #list<3+seed%6 do local x,y=g(-16,16),g(-16,16) local ok=true for _,o in ipairs(list) do if math.abs(o[1]-x)<4 and math.abs(o[2]-y)<4 then ok=false end end if ok then list[#list+1]={x,y} s.create_entity{name="crude-oil",position={x+.5,y+.5},amount=300000} end end
     junk(s,g,20,{"pipe","pug","belt","drill","ins","tank"},function(x,y) for _,o in ipairs(list) do if math.abs(o[1]-x)<5 and math.abs(o[2]-y)<5 then return false end end return true end)
     for round=1,2 do local beacon=round==2 and equipment.beacon(f,"beacon",{"none","speed-module"},"pumpjack") or nil
-      local req,scope=survey.wells_request(s,{{-20,-20},{20,20}},"crude-oil",equipment.jack(f,"pumpjack",{"none","speed-module"}),equipment.pole(round==1 and "medium-electric-pole" or "substation"),pipe,beacon,f)
+      local req,scope=survey.wells_request(s,{{-20,-20},{20,20}},"crude-oil",equipment.jack(f,"pumpjack",{"none","speed-module"}),{equipment.pole(round==1 and "medium-electric-pole" or "substation")},pipe,beacon,f)
       local r=wells.plan(req) if not r then say("no oil layout",seed,round) else local wrong={} count("oil round "..round,wrong,build_over(s,r.best,scope,wrong)) end end
     game.delete_surface(s) end
   say("totals",totals)
