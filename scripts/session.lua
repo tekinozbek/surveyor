@@ -190,7 +190,7 @@ local function is_same(a, b) return math.abs(a - b) < 1e-9 * a end
 local function start_planning(player, current)
   local options = get_options(player, current)
   local unfinished = current.is_well and current.job or nil
-  current.job, current.problem, current.performance = nil, nil, nil
+  current.job, current.paused, current.problem, current.performance = nil, nil, nil, nil
   -- The plan on screen is for other options until this one is done.
   current.is_stale, current.has_all_layouts, current.misfits = true, false, nil
   guarded(current, function()
@@ -413,9 +413,11 @@ local function go_on(player, current)
   local options = get_options(player, current)
   local misfit = current.misfits and current.misfits[options.style]
   if misfit then
-    -- Nothing to plan. The last preview stays.
-    current.job, current.is_stale, current.problem = nil, true, misfit
-  elseif current.job then
+    -- Nothing to plan. The last preview stays, and the other layouts wait.
+    current.paused, current.job = current.job or current.paused, nil
+    current.is_stale, current.problem = true, misfit
+  elseif current.job or current.paused then
+    current.job, current.paused = current.job or current.paused, nil
     current.problem, current.is_stale = nil, true
     planning.prefer(current.job, options.style)
     guarded(current, function()
@@ -435,15 +437,16 @@ end
 
 -- Puts what is planned aside, in case the player goes back to the modules that it is for.
 local function put_aside(current)
-  local kept = current.kept or {}
-  if current.performance and (current.job or current.has_all_layouts) then
+  local kept, job = current.kept or {}, current.job or current.paused
+  current.paused = nil
+  if current.performance and (job or current.has_all_layouts) then
     -- A job takes a lot of memory, and also makes saved games larger, so keep only the last one.
-    if current.job then
+    if job then
       for i = #kept, 1, -1 do if kept[i].job then table.remove(kept, i) end end
     end
     if #kept == MOST_KEPT then table.remove(kept, 1) end
     kept[#kept + 1] = {
-      performance = current.performance, job = current.job, scope = current.scope, misfits = current.misfits,
+      performance = current.performance, job = job, scope = current.scope, misfits = current.misfits,
       result = current.has_all_layouts and current.result or nil, has_all_layouts = current.has_all_layouts,
     }
   end
