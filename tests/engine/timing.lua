@@ -9,6 +9,6 @@ script.on_init(function()
     for _,pole in ipairs{"medium-electric-pole","substation"} do local tag="r"..r.."-"..pole
       local p=helpers.create_profiler() local a={{-r-2,-r-2},{r+3,r+3}} survey.ores(s,a) local q=survey.request(s,a,"iron-ore",false,equipment.drill(f,"electric-mining-drill"),equipment.belt(f,"express-transport-belt","electric-mining-drill"),{equipment.pole(pole)}) p.stop() log({"","TIME ",tag," survey ",p})
       p.reset() q.direction="auto" q.goal="default" local j=layout.start(q) if layout.prefer then layout.prefer(j,"auto") end p.stop() log({"","TIME ",tag," start ",p})
-      local n,first=0,nil local d repeat p.reset() d=layout.step(j,layout.prefer and 8000 or 10000) p.stop() n=n+1 log({"","TIME ",tag," tick ",p}) if not first and layout.partial and layout.partial(j,"auto") then first=n end until d
+      local n,first=0,nil local d repeat p.reset() d=layout.step(j,layout.prefer and 20000 or 10000) p.stop() n=n+1 log({"","TIME ",tag," tick ",p}) if not first and layout.partial and layout.partial(j,"auto") then first=n end until d
       log("TIME "..tag.." ticks "..n.." first "..(first or n)) end end
 end)

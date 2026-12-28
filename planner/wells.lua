@@ -37,8 +37,8 @@ local REROUTE_WORK = 300000
 -- Empty tiles to keep around the field, for going around things.
 local MARGIN = 8
 
--- What a step counts as, on the same scale as layout.step, and a state of the search.
-local PIPE_WORK, POLE_WORK, STATE_WORK = 5000, 4000, 10
+-- What a step counts as, and a state of the search, see planner/effort.lua.
+local PIPE_WORK, POLE_WORK, STATE_WORK = 6500, 5500, 13
 
 local FLOW = geometry.directions.east -- makes the planner's frame the same as the world's
 

@@ -275,13 +275,21 @@ function ways.start_check(field, pieces, taken, longest, leads)
   for i, lead in ipairs(leads or {}) do waiting[i] = lead end
   return {
     ends = list, waiting = waiting, closed = { taken, field.blocked, old.no_belts }, lines = old.belt_lines, grid = field.grid,
-    longest = longest, all = ways.start(field.grid, list, { taken, field.blocked, old.no_belts }, { lines, old.belt_lines }, longest),
+    longest = longest, spent = 0, all = ways.start(field.grid, list, { taken, field.blocked, old.no_belts }, { lines, old.belt_lines }, longest),
   }
+end
+
+-- Steps one of the searches of a check, and counts its work.
+local function step_part(check, part)
+  local before = part.spent
+  local is_done = ways.step(part)
+  check.spent = check.spent + part.spent - before
+  return is_done
 end
 
 function ways.step_check(check)
   if not check.is_routed then
-    if ways.step(check.all) then
+    if step_part(check, check.all) then
       check.is_routed = true
       for i, belt in ipairs(check.ends) do
         if check.all.lost[i] then
@@ -297,7 +305,7 @@ function ways.step_check(check)
   -- Would there be a way without the plan?
   check.alone = check.alone or ways.start(check.grid, { { x = belt.x, y = belt.y } }, { check.closed[2], check.closed[3] },
     { check.lines }, check.longest)
-  if not ways.step(check.alone) then return false end
+  if not step_part(check, check.alone) then return false end
   if check.alone.lost[1] then
     belt.is_island = true
     if belt.state then

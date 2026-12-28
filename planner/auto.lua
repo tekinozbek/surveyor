@@ -8,6 +8,7 @@
 -- Call start once, then step until it says that it is done. All state is plain data. `tools`
 -- are the functions of planner/layout.lua that this needs.
 
+local effort = require("planner.effort")
 local geometry = require("planner.geometry")
 local rows = require("planner.auto_rows")
 local sparse = require("planner.auto_sparse")
@@ -52,18 +53,22 @@ local MOST_OTHERS = 3
 local MOST_TRIES = 12
 -- How the best grid of big poles is moved to look for a better one.
 local GRID_MOVES = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, -1 }, { 2, 0 }, { 0, 2 } }
--- How much work the search for the best grid may take in each direction: for grids all over the
--- patch, and for all grids.
-local FIRST_GRIDS_WORK, GRIDS_WORK = 200000, 300000
--- Pockets get no more drills after this much work. The best ones come first.
-local MOST_POCKETS_WORK = 2000000
+-- How long the search for the best grid may go on in each direction: for grids all over the patch, and
+-- for all grids. It counts what the searches for rows count, and more for each of their steps.
+local FIRST_GRIDS, GRIDS, GRID_STEP = 200000, 300000, 50
+local GRID_SHARE = 0.3
+-- Pockets get no more drills after their searches looked at this many tiles. The best ones come first.
+local MOST_POCKETS = 142857
 
 -- How far the progress bar is after placing big poles, and after finding rows.
 local POLES_PROGRESS, ROWS_PROGRESS = 0.4, 0.5
 
--- How much work steps are, next to looking at one ore tile, like in planner/layout.lua.
-local STEP_WORK, POCKET_STEP_WORK, POCKET_WORK, ROW_WORK = 2000, 200, 14, 0.3
+-- How much work steps are, see planner/effort.lua.
+local STEP_WORK = 200
 local WHOLE_PLAN_WORK = 8000 -- for steps that look at all of a plan
+-- For each step of a search for rows, and for what it counts itself. Finding where drills fit takes
+-- longer.
+local ROW_STEP_WORK, ROW_WORK, FIT_WORK = 50, 0.4, 1.8
 
 -- What one more belt that leaves the patch costs, with these weights.
 local function exit_price(weights)
@@ -213,14 +218,14 @@ local function push(work, list)
 end
 
 -- One function for each kind of task. Each does one piece of work, and returns true once the
--- task is done, and how much work it was if that isn't STEP_WORK.
+-- task is done, and how much work it was besides the searches that planner/effort.lua knows.
 local run = {}
 
 -- Runs a search for rows with its own `step`. Returns true once done, and the work.
 local function step_search(search, step)
-  local before = search.spent
+  local before, each = search.spent, (not search.stage or search.stage == "fit") and FIT_WORK or ROW_WORK
   local is_done = step(search)
-  return is_done, ROW_WORK * (search.spent - before) + 50
+  return is_done, each * (search.spent - before) + ROW_STEP_WORK
 end
 
 -- Are all the poles joined by wires?
@@ -288,7 +293,9 @@ end
 
 -- Works on the trial. Returns its value and poles once it is done, and the work.
 local function step_trial(work, task)
+  local before = task.search.spent
   local is_done, spent = step_search(task.search, rows.step)
+  task.spent = task.spent + GRID_SHARE * (task.search.spent - before) + GRID_STEP
   if not is_done then return nil, nil, spent end
   local value = task.search.value - #task.poles * work.values.pole
   task.search = nil
@@ -322,12 +329,11 @@ function run.place_poles(job, work, task)
       task.queue = {}
       for i = 1, count do task.queue[i] = list[(i - 1) * stride % count + 1] end
     end
-    task.spent, task.most = 0, FIRST_GRIDS_WORK
+    task.spent, task.most = 0, FIRST_GRIDS
     return false
   end
   if task.search then
     local value, list, spent = step_trial(work, task)
-    task.spent = task.spent + spent
     if value and (not task.best or value > task.best.value) then
       task.best, task.is_better = { value = value, poles = list, at = task.queue[task.index - 1] }, true
     end
@@ -340,8 +346,8 @@ function run.place_poles(job, work, task)
     start_trial(job, work, task, list_poles(job, job.fields[task.field], at))
     return false
   end
-  if task.is_better and task.spent < GRIDS_WORK then
-    task.is_better, task.most, task.index = false, GRIDS_WORK, #task.queue + 1
+  if task.is_better and task.spent < GRIDS then
+    task.is_better, task.most, task.index = false, GRIDS, #task.queue + 1
     at = task.best.at
     for _, move in ipairs(GRID_MOVES) do add_grid(task, at[1], at[2], at[3] + move[1], at[4] + move[2]) end
     if task.queue[task.index] then return false end
@@ -631,10 +637,8 @@ function stages.poles(job, work, task)
 end
 
 local function step_pockets(state)
-  local before = state.spent
   local is_busy = state.leads or state.way or state.trial
-  local is_done = not is_busy and POCKET_WORK * state.spent > MOST_POCKETS_WORK or pockets.step(state)
-  return is_done, POCKET_STEP_WORK + POCKET_WORK * (state.spent - before)
+  return not is_busy and state.spent > MOST_POCKETS or pockets.step(state)
 end
 
 -- Can the rows not beat the best plan any more, even if single drills reach much of the other ore?
@@ -660,8 +664,7 @@ function stages.pockets(job, work, task, tools)
     task.is_rated = true
     if is_hopeless(job, work, task, tools) then return true end
   end
-  local is_done, spent = step_pockets(state)
-  if not is_done then return false, spent end
+  if not step_pockets(state) then return false end
   if #state.drills == 0 then return true end
   task.stage = "build"
   if job.pole and (state.added > 0 or state.is_shorter) then
@@ -670,7 +673,7 @@ function stages.pockets(job, work, task, tools)
     for key in pairs(auto_belts.tiles_of_poles(task.search, task.placed)) do taken[key] = nil end
     task.poles, task.stage = start_poles(job, task.search, state.drills, taken, task.placed), "new_poles"
   end
-  return false, spent
+  return false
 end
 
 function stages.new_poles(_, _, task)
@@ -707,15 +710,21 @@ local function step_last_check(job, task, pieces, taken)
 end
 
 function stages.build(job, work, task, tools)
-  local drills, pieces, belt_stats = pockets.result(task.pockets)
-  if not drills then return true end
-  local taken = auto_belts.find_taken(task.search, drills, pieces)
-  if job.pole then
-    for key in pairs(auto_belts.tiles_of_poles(task.search, task.placed)) do taken[key] = true end
+  -- What is left of the pockets stays the same until the check is done.
+  local last, is_first = task.last, not task.last
+  if is_first then
+    local drills, pieces, belt_stats = pockets.result(task.pockets)
+    if not drills then return true end
+    last = { drills = drills, pieces = pieces, belt_stats = belt_stats, taken = auto_belts.find_taken(task.search, drills, pieces) }
+    if job.pole then
+      for key in pairs(auto_belts.tiles_of_poles(task.search, task.placed)) do last.taken[key] = true end
+    end
+    task.last = last
   end
-  local is_done, has_lost = step_last_check(job, task, pieces, taken)
-  if not is_done or has_lost then return false end
-  build(job, work, task, { drills = drills, pieces = pieces }, task.placed, belt_stats, tools)
+  local is_done, has_lost = step_last_check(job, task, last.pieces, last.taken)
+  if has_lost then task.last = nil end
+  if not is_done or has_lost then return false, is_first and WHOLE_PLAN_WORK or nil end
+  build(job, work, task, { drills = last.drills, pieces = last.pieces }, task.placed, last.belt_stats, tools)
   return true, WHOLE_PLAN_WORK
 end
 
@@ -730,9 +739,8 @@ function stages.lay_piped(_, _, task)
 end
 
 function stages.fill_piped(_, _, task)
-  local is_done, spent = step_pockets(task.pockets)
-  if is_done then task.stage = "start_pipes" end
-  return false, spent
+  if step_pockets(task.pockets) then task.stage = "start_pipes" end
+  return false
 end
 
 function stages.start_pipes(job, _, task, tools)
@@ -762,13 +770,14 @@ function stages.start_pipes(job, _, task, tools)
     for _, key in ipairs(way) do pass.taken[key] = true end
   end
   pass.pipes = tools.start_pipes(job, field, pass)
-  task.pass, task.belt_stats, task.stage = pass, belt_stats, "pipes"
+  task.pass, task.pipes, task.belt_stats, task.stage = pass, pass.pipes, belt_stats, "pipes"
   return false, WHOLE_PLAN_WORK
 end
 
 function stages.pipes(job, _, task, tools)
   local search, pass = task.search, task.pass
   if not pipes.step(pass.pipes) then return false end
+  task.pipes = nil
   local lost = tools.finish_pipes(job, search.field, pass)
   if next(lost) then
     pockets.remove(task.pockets, lost)
@@ -833,11 +842,13 @@ function auto.step(job, work, tools)
   local index = #work.tasks
   local task = work.tasks[index]
   if not task then return true, 1 end
+  local before = effort.read(task)
   local is_done, spent = run[task.kind](job, work, task, tools)
+  spent = (spent or 0) + (effort.since(before) or STEP_WORK)
   if is_done then table.remove(work.tasks, index) end
-  if #work.tasks > 0 then return false, spent or STEP_WORK end
+  if #work.tasks > 0 then return false, spent end
   compare_goals(work)
-  return true, spent or STEP_WORK
+  return true, spent
 end
 
 return auto

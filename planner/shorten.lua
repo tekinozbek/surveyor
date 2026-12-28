@@ -6,6 +6,7 @@
 --
 -- Call start once, then step until it returns true. The work in between is plain data.
 
+local effort = require("planner.effort")
 local geometry = require("planner.geometry")
 local pockets = require("planner.pockets")
 local ways = require("planner.ways")
@@ -18,7 +19,7 @@ local BELTS = { belt = true, ["tunnel-in"] = true, ["tunnel-out"] = true }
 -- After this many tries, it takes out more last drills at a time.
 local SLOW_TRIES = 3
 
-local CHECK_WORK, TRIM_WORK = 2000, 8000 -- like in planner/layout.lua
+local TRIM_WORK = 8000 -- for steps that look at all of a plan, see planner/effort.lua
 
 local function start_check(job, field, plan)
   return ways.check_plan(field, plan, (job.belt.underground_distance or 1) - 1)
@@ -224,11 +225,10 @@ end
 -- measure: from planner/layout.lua.
 function shorten.step(job, state, measure)
   local field, check = state.field, state.check
-  if state.through then
-    if not ways.step(state.through.ways) then return false, CHECK_WORK end
-  elseif not ways.step_check(check) then
-    return false, CHECK_WORK
-  end
+  local before = effort.read(state.through and { through = state.through.ways } or { check = check })
+  local is_checked
+  if state.through then is_checked = ways.step(state.through.ways) else is_checked = ways.step_check(check) end
+  if not is_checked then return false, effort.since(before) end
   local belts, gone, changed = nil, {}, {}
   local shut = {}
   if not state.through then
@@ -238,7 +238,7 @@ function shorten.step(job, state, measure)
       is_island = is_island or belt.state == "island"
     end
     state.plan.is_shut, state.plan.is_island = #shut > 0, is_island
-    if #shut == 0 then return true, 1 end
+    if #shut == 0 then return true, effort.since(before) end
     belts = read(job, field, state.plan.entities)
     if cut(belts, shut, 0, gone, changed) == 0 then
       state.through = start_through(field, state.plan, check)
@@ -267,7 +267,7 @@ function shorten.step(job, state, measure)
     end
     cut_empty(belts, gone, changed)
   end
-  return not next(gone) or not go_on(job, state, gone, changed, measure), TRIM_WORK
+  return not next(gone) or not go_on(job, state, gone, changed, measure), 2 * TRIM_WORK
 end
 
 return shorten

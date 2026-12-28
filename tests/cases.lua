@@ -756,6 +756,7 @@ end
 -- The most Lua instructions that one tick of planning may take, in thousands. Counting them
 -- gives the same number on every computer, unlike time.
 local MOST_INSTRUCTIONS = 3500
+local WORK_PER_TICK = 20000 -- like in scripts/session.lua
 
 -- Plans in steps like the game does. Returns the result, or nil and what is wrong.
 local function plan_in_ticks(planner, asked)
@@ -765,7 +766,7 @@ local function plan_in_ticks(planner, asked)
   repeat
     count, ticks = 0, ticks + 1
     debug.sethook(function() count = count + 1 end, "", 1000)
-    is_done = planner.step(job, 8000)
+    is_done = planner.step(job, WORK_PER_TICK)
     debug.sethook()
     if count > MOST_INSTRUCTIONS then return nil, "tick " .. ticks .. " takes " .. count .. " thousand instructions" end
   until is_done

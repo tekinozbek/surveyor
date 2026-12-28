@@ -16,7 +16,7 @@ local MAX_WELLS = 60
 
 -- How much planning to do per tick for all players together, in the planner's own measure.
 -- This keeps the work to a few milliseconds a tick.
-local WORK_PER_TICK = 8000
+local WORK_PER_TICK = 20000
 
 -- For how many sets of modules to keep the plans.
 local MOST_KEPT = 8

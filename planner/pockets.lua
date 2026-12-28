@@ -27,6 +27,9 @@ local LEAST_GAIN = 1e-3 -- anything less is not worth looking for
 local COSTS_PER_STEP = 500
 local TILES_PER_SCAN = 2000
 local PLACES_PER_STEP = 200
+-- For each of those, and for each step of a way or of one out of the patch, see `aside` in
+-- planner/effort.lua.
+local VALUE_WORK, WAY_WORK, LEAD_WORK = 40, 6, 25
 local NODES_PER_STEP = 200
 local NEAR_PER_STEP = 400
 local MANY_SEARCHED = 5000 -- tiles that the searches for rows may look at before they get help
@@ -405,9 +408,11 @@ end
 local function step_way(work)
   local way = work.way
   local heap, done, nodes, is_body, row = way.heap, way.done, way.nodes, way.is_body, way.row
+  local node_work = row and row.can_leave and LEAD_WORK or WAY_WORK
   for _ = 1, NODES_PER_STEP do
     if #heap == 0 then break end
     local node = pop(heap)
+    work.aside = work.aside + node_work
     if node.goal then
       work.way = nil
       local list, cost = {}, node.spent
@@ -805,6 +810,7 @@ local function step_values(work)
       end
     end
   end
+  work.aside = work.aside + VALUE_WORK * (stop - work.valued)
   work.valued, work.spent = stop, work.spent + PLACES_PER_STEP
   return stop == #work.places
 end
@@ -909,7 +915,7 @@ function pockets.start(options, field, drills, pieces, taken)
   local work = {
     grid = field.grid, blocked = field.blocked, existing = field.existing, wanted_sums = field.wanted_sums,
     foreign_sums = field.foreign_sums, time_sums = field.time_sums, taken = taken,
-    net = {}, tunnels = {}, drills = {}, covered = {}, weights = {}, spent = 0, added = 0,
+    net = {}, tunnels = {}, drills = {}, covered = {}, weights = {}, spent = 0, aside = 0, added = 0,
     drill_cost = DRILL_COST[options.goal], prices = PRICES,
   }
   for name, value in pairs(options) do work[name] = value end

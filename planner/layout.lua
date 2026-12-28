@@ -39,6 +39,7 @@ local belts = require("planner.belts")
 local poles = require("planner.poles")
 local pipes = require("planner.pipes")
 local pockets = require("planner.pockets")
+local effort = require("planner.effort")
 local existing = require("planner.existing")
 local auto = require("planner.auto")
 local shorten = require("planner.shorten")
@@ -91,10 +92,13 @@ local TOO_SLOW_FOR_MORE = 100000
 -- and it still scores less than this share of that one.
 local TOO_MUCH_WORK, TOO_FAR_BEHIND = 3, 0.9
 
--- How much work a piece of a finalist is, next to looking at one ore tile.
-local FINISH_WORK = 4000
--- The same for a step of the pockets, and for each tile that a search there looks at.
-local POCKET_STEP_WORK, POCKET_WORK = 200, 14
+-- How much work things are, see planner/effort.lua.
+-- For each tile and each ore of a new field:
+local FIELD_WORK, ORE_WORK = 0.3, 2
+-- For a candidate, each place it tries for a drill, and each tile that its drills reach:
+local CANDIDATE_WORK, TRY_WORK, REACH_WORK = 200, 0.8, 0.8
+-- For a piece of a finalist that looks at all of it, for each tile that its drills reach:
+local FINISH_WORK, FINISH_REACH_WORK = 1000, 1.5
 
 -- With pipes, making room for a belt means to finish the candidate again. This is how often. The last
 -- time, all drills of that belt go.
@@ -222,7 +226,7 @@ local function new_field(job, flow)
   end
 
   return {
-    flow = flow, grid = grid, amounts = amounts, blocked = blocked,
+    flow = flow, grid = grid, amounts = amounts, blocked = blocked, tried = 0,
     existing = existing.read(job.existing, grid, flow), reach_offsets = reach_offsets,
     ore = { x0 = x0, y0 = y0, x1 = x1, y1 = y1 },
     to_sum = {
@@ -383,6 +387,7 @@ end
 -- stands in the row of its belt.
 local function try_drill(job, field, list, lane, side, x, y, out, facing)
   local spec, grid = job.spec, field.grid
+  field.tried = field.tried + 1
   local size, first, last = spec.size, spec.reach_first, spec.reach_last
   local tiles = geometry.sum(grid, field.wanted_sums, x + first, y + first, x + last, y + last)
   if tiles < spec.min_tiles then return end
@@ -656,11 +661,14 @@ local function route_belts(job, field, drills, poles_at)
   return served, lanes
 end
 
+-- Rates a candidate, and keeps it if it is one of the best. Returns how much work that was.
 local function evaluate(job, finalists, candidate)
   local field = job.fields[candidate.field]
+  field.tried = 0
   -- Only the drills that a belt can serve count.
   local drills = route_belts(job, field, generate(job, field, candidate))
-  if #drills == 0 then return end
+  local spent = CANDIDATE_WORK + TRY_WORK * field.tried + REACH_WORK * #drills * #field.reach_offsets
+  if #drills == 0 then return spent end
   if candidate.style == "sparse" or job.goal == "economy" then
     drills = drop_redundant(field, drills)
   end
@@ -673,6 +681,7 @@ local function evaluate(job, finalists, candidate)
     table.insert(finalists, position, { score = value, field = candidate.field, candidate = candidate, drills = drills })
     finalists[FINALISTS + 1] = nil
   end
+  return spent
 end
 
 -- The tiles that drills and belts take up, as a set of geometry.key.
@@ -1211,8 +1220,12 @@ end
 -- multiplayer game does the same work in the same tick.
 local function work_once(job)
   if job.flows then
-    if step_field(job) then job.flows, job.ores, job.blocked, job.existing = nil, nil, nil, nil end
-    return job.total_tiles
+    if step_field(job) then
+      job.flows, job.ores, job.blocked, job.existing = nil, nil, nil, nil
+      return 1
+    end
+    local field = job.fields[#job.fields]
+    return FIELD_WORK * field.grid.width * field.grid.height + (field.amount_sums and 0 or ORE_WORK * #job.ores)
   end
   if job.ending then return step_ending(job) end
   -- One style after the other: first its candidates, then its finalists.
@@ -1234,10 +1247,7 @@ local function work_once(job)
   if not turn.is_finishing then
     turn.cursor = turn.cursor + 1
     local candidate = turn.candidates[turn.cursor]
-    if candidate then
-      evaluate(job, turn.by_field[candidate.field], candidate)
-      return job.total_tiles
-    end
+    if candidate then return evaluate(job, turn.by_field[candidate.field], candidate) end
     if turn.rest then
       add_around_best(turn)
       turn.cursor = turn.cursor - 1
@@ -1252,11 +1262,12 @@ local function work_once(job)
     if not pick_more(turn) then table.remove(job.turns, 1) end
     return 1
   end
-  local work = finalist.work
-  local state = work and not work.are_pockets_done and work.pockets
-  local spent = state and state.spent
-  if step_finalist(job, finalist) then turn.cursor = turn.cursor + 1 end
-  return state and POCKET_STEP_WORK + POCKET_WORK * (state.spent - spent) or FINISH_WORK
+  local before = effort.read(finalist.work or {})
+  local is_done = step_finalist(job, finalist)
+  if is_done then turn.cursor = turn.cursor + 1 end
+  local searched = effort.since(before)
+  if effort.goes_on(before, finalist.work) then return searched end
+  return (searched or 0) + FINISH_WORK + FINISH_REACH_WORK * #finalist.drills * #job.fields[finalist.field].reach_offsets
 end
 
 -- Does about `budget` worth of work, and at least one piece. Returns true once the

@@ -60,6 +60,9 @@ end
 -- Rough amount of work for one step, in sites or pairs of poles looked at.
 local STEP_SIZE = 12000
 
+-- How much a tile, a drill's spot, and a pole to begin with count, next to a site looked at.
+local TILE_WORK, SPOT_WORK, FIRST_WORK = 3, 1.3, 2
+
 local function site_at(work, x, y)
   return geometry.contains(work.grid, x, y) and work.by_key[geometry.key(work.grid, x, y)] or nil
 end
@@ -232,7 +235,9 @@ local stages = {}
 stages[1] = function(work)
   local grid, size = work.grid, work.pole.size
   local last = grid.y1 - size + 1
-  for y = work.next, math.min(last, work.next + math.floor(STEP_SIZE / 6 / grid.width)) do
+  local stop = math.min(last, work.next + math.floor(STEP_SIZE / 6 / grid.width))
+  work.spent = work.spent + TILE_WORK * grid.width * (stop - work.next + 1)
+  for y = work.next, stop do
     for x = grid.x0, grid.x1 - size + 1 do
       local free = true
       for dy = 0, size - 1 do
@@ -258,6 +263,7 @@ stages[2] = function(work)
   local pole = work.pole
   local widest = pole.supply + work.widest / 2
   local stop = math.min(#work.drills, work.next + math.floor(STEP_SIZE / 3 / (4 * widest * widest)))
+  work.spent = work.spent + SPOT_WORK * 4 * widest * widest * (stop - work.next + 1) + #work.useful / 4
   for index = work.next, stop do
     local list, drill = {}, work.drills[index]
     local size = drill.size or work.drill_size
@@ -286,33 +292,50 @@ stages[2] = function(work)
   return true
 end
 
--- Places the pole that powers the most drills, over and over.
-stages[3] = function(work)
-  local budget = STEP_SIZE
-  for _, pole in ipairs(work.first or {}) do
-    local site = site_at(work, pole.x, pole.y)
+-- Puts up the poles to begin with, some at a time. Returns true once all are up.
+local function place_first(work)
+  local stop = math.min(#work.first, work.first_done + math.ceil(STEP_SIZE / FIRST_WORK / #work.offsets))
+  for i = work.first_done + 1, stop do
+    local site = site_at(work, work.first[i].x, work.first[i].y)
     if site and not overlaps_placed(work, site) then place(work, site) end
   end
-  work.first = nil
+  work.spent = work.spent + (stop - work.first_done) * FIRST_WORK * #work.offsets
+  work.first_done = stop
+  return stop == #work.first
+end
+
+-- Places the pole that powers the most drills, over and over.
+local function place_more(work, budget)
   while work.remaining > 0 and budget > 0 do
     budget = budget - #work.useful - #work.offsets
     local site = not work.is_bridging and best_site(work)
     if site then
       place(work, site)
     else
-      if #work.placed == 0 then return true end
+      if #work.placed == 0 then return true, budget end
       local is_done, chain = bridge(work)
       work.is_bridging = not is_done
-      if not is_done then return false end
-      if not chain then return true end
+      if not is_done then return false, budget - STEP_SIZE end
+      if not chain then return true, budget end
       for _, link in ipairs(chain) do
         if not overlaps_placed(work, link) then place(work, link) end
       end
-      if not connected(work.placed, work.pole) then return true end
-      return work.remaining == 0
+      budget = budget - #chain * FIRST_WORK * #work.offsets
+      if not connected(work.placed, work.pole) then return true, budget end
+      return work.remaining == 0, budget
     end
   end
-  return work.remaining == 0
+  return work.remaining == 0, budget
+end
+
+stages[3] = function(work)
+  if work.first and work.first[1] then
+    if place_first(work) then work.first = nil end
+    return false
+  end
+  local is_done, left = place_more(work, STEP_SIZE)
+  work.spent = work.spent + STEP_SIZE - left
+  return is_done
 end
 
 -- Drops poles that later ones made redundant.
@@ -341,6 +364,7 @@ stages[4] = function(work)
     budget = budget - 10
     work.next = i - 1
   end
+  work.spent = work.spent + STEP_SIZE - budget
   return work.next < 1
 end
 
@@ -354,14 +378,14 @@ function poles.start(grid, drills, drill_size, pole, taken, blocked, first, rows
   local widest = drill_size
   for _, drill in ipairs(drills) do widest = math.max(widest, drill.size or 0) end
   return {
-    widest = widest, first = first, rows = rows,
+    widest = widest, first = first, first_done = 0, rows = rows, spent = 0,
     grid = grid, drills = drills, drill_size = drill_size, pole = pole, taken = taken, blocked = blocked,
     stage = 1, next = grid.y0, sites = {}, by_key = {}, useful = {}, sites_for = {},
     offsets = wire_offsets(pole), placed = {}, near_count = 0, powered = {}, remaining = #drills,
   }
 end
 
--- Does one piece of work. Returns true once all is done.
+-- Does one piece of work, and adds how much that was to `spent`. Returns true once all is done.
 function poles.step(work)
   if stages[work.stage](work) then work.stage, work.next = work.stage + 1, 1 end
   return stages[work.stage] == nil
