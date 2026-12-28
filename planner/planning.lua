@@ -65,8 +65,9 @@ end
 local function split_land(request)
   local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
   local target, ore, blocked, count = request.target or request.resources[1].name, {}, {}, 0
+  local function is_wanted(tile) return not tile.is_foreign and (request.allow_mixed or tile.name == target) end
   for _, tile in ipairs(request.resources) do
-    if request.allow_mixed or tile.name == target then
+    if is_wanted(tile) then
       x0, y0 = math.min(x0, tile.x), math.min(y0, tile.y)
       x1, y1 = math.max(x1, tile.x), math.max(y1, tile.y)
     end
@@ -82,7 +83,7 @@ local function split_land(request)
   local starts = {}
   for _, tile in ipairs(request.resources) do
     local key = key_of(tile.x, tile.y)
-    if (request.allow_mixed or tile.name == target) and not blocked[key] and not ore[key] then
+    if is_wanted(tile) and not blocked[key] and not ore[key] then
       ore[key], count, starts[#starts + 1] = true, count + 1, tile
     end
   end

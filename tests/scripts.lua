@@ -441,6 +441,25 @@ test("two ores: the bigger one first, switch, then mix", function()
   assert(session().plan.stats.ore_tiles == alone and chosen() == "iron-ore", chosen())
 end)
 
+test("a mix leaves out ores next to the selection", function()
+  local world = fake.new()
+  for y = -8, 8 do
+    for x = -14, 13 do world.add(x < -7 and "iron-ore" or x < 0 and "copper-ore" or "uranium-ore", x, y) end
+  end
+  world.select(-15, -10, 0, 10)
+  world.click("ore", "mix")
+  world.run()
+  local plan, drills = session().plan, 0
+  for _, entity in ipairs(plan.entities) do
+    if entity.kind == "drill" then
+      drills = drills + 1
+      local reach = world.prototypes[entity.name].get_mining_drill_radius()
+      assert(entity.x + reach < 0.1, "a drill reaches the uranium")
+    end
+  end
+  assert(drills > 0 and plan.stats.ore_tiles == 14 * 17, "wrong ore")
+end)
+
 test("only ores that one drill can mine with one fluid can be mixed", function()
   local world = fake.new()
   local uranium = world.prototypes["uranium-ore"].mineable_properties

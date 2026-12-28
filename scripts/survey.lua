@@ -343,12 +343,13 @@ function survey.request(surface, area, target, allow_mixed, drill, belt, poles, 
   for _, pole in ipairs(poles) do margin = math.max(margin, layout.margin(drill, pole)) end
   local around = { { x0 - margin, y0 - margin }, { x1 + margin + 1, y1 + margin + 1 } }
 
-  -- Other ores nearby, which drills must not reach.
-  if not allow_mixed then
-    for _, entity in ipairs(surface.find_entities_filtered({ area = around, type = "resource" })) do
-      local name = entity.name
-      if can_mine[name] == nil then learn(name) end
-      if name ~= target and can_mine[name] then add(entity, name) end
+  -- Other ores nearby, which drills must not reach. A mix has only the ores that the player selected.
+  for _, entity in ipairs(surface.find_entities_filtered({ area = around, type = "resource" })) do
+    local name = entity.name
+    if can_mine[name] == nil then learn(name) end
+    if not is_listed[name] and can_mine[name] then
+      add(entity, name)
+      resources[#resources].is_foreign = true
     end
   end
 

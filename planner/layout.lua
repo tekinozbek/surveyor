@@ -4,7 +4,8 @@
 -- plain tables, so it runs under a normal Lua 5.2 interpreter for testing.
 --
 -- request = {
---   resources = { { x, y, name, amount }, ... }   tile coordinates (top-left corner)
+--   resources = { { x, y, name, amount, is_foreign }, ... }   tile coordinates (top-left corner).
+--           No drill reaches a tile with is_foreign, also if ores may be mixed
 --   blocked   = { { x, y }, ... }                 tiles nothing may be built on
 --   existing  = what new belts and pipes must not connect to, see planner/existing.lua
 --   target    = "iron-ore"                        default: the most common ore
@@ -1062,7 +1063,7 @@ function layout.start(request)
   for _, ore in ipairs(request.resources) do
     local x, y = math.floor(ore.x), math.floor(ore.y)
     local id = x * 4194304 + y -- the map is at most 2,000,000 tiles wide
-    local wanted = request.allow_mixed or ore.name == target
+    local wanted = not ore.is_foreign and (request.allow_mixed or ore.name == target)
     if wanted and not seen[id] then
       seen[id] = true
       local time = request.mining_time or 1

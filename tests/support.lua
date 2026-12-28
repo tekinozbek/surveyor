@@ -567,7 +567,7 @@ function support.fault(request, plan, there)
   local ore, foreign, blocked = {}, {}, {}
   local target = request.target or request.resources[1].name
   for _, tile in ipairs(request.resources) do
-    if request.allow_mixed or tile.name == target then ore[id(tile.x, tile.y)] = tile
+    if not tile.is_foreign and (request.allow_mixed or tile.name == target) then ore[id(tile.x, tile.y)] = tile
     else foreign[id(tile.x, tile.y)] = true end
   end
   for _, tile in ipairs(request.blocked or {}) do blocked[id(tile.x, tile.y)] = true end

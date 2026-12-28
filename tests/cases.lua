@@ -579,6 +579,12 @@ test("drills stay off a neighbouring ore unless mixing is allowed", function()
   if layout.plan(mixed).best.stats.ore_tiles <= layout.plan(separate).best.stats.ore_tiles then
     return "mixing did not add any ore"
   end
+  -- An ore that the player did not select stays out of the mix.
+  for _, tile in ipairs(support.patch(function(x, y) return support.disc(x + 18, y, 8) and not support.disc(x, y, 12) end, "coal")) do
+    tile.is_foreign = true
+    ores[#ores + 1] = tile
+  end
+  return check_all(request({ resources = ores, allow_mixed = true }))
 end)
 
 test("tight and woven fit more drills than compact", function()
