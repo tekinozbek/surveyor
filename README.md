@@ -20,8 +20,8 @@ You only see equipment that you can already make.
 - Choose the drill, the belt and the power pole.
 - The button with the letter A in the pole row picks the pole for you. Surveyor plans with the best
   1x1 pole and the best larger one, and keeps the better plan. If water splits the ore, it also tries
-  the pole with the longest wire. The menu shows which pole it chose. Planning takes about twice as
-  long, or three times with the third pole.
+  the pole with the longest wire. The menu shows which pole it chose. You see the plan
+  with the first pole as soon as it is ready, and it changes if another pole turns out better.
 - Pick a module for each slot of the drills, or leave it empty. The output counts them.
 - **Layout** is the pattern of the drills. **Standard**, **Compact** and **Sparse** have straight
   rows. **Tight** and **Woven** fit more drills, but they need small or medium poles.

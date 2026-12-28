@@ -1329,6 +1329,38 @@ test("the automatic pole is off at first, and shows which pole it chose", functi
   assert(poles == plan.stats.poles and #world.ghosts() == #plan.entities)
 end)
 
+test("the automatic pole shows the plan of the first pole while it tries the others", function()
+  local world = fake.new()
+  patch(world, "iron-ore", 0, 0, 9)
+  world.select(-12, -12, 12, 12)
+  world.click("pole", "auto")
+  local function wait()
+    local ticks = 0
+    while session().is_stale and session().job do
+      world.fire("on_tick")
+      ticks = ticks + 1
+    end
+    return ticks
+  end
+  for _, style in ipairs({ 1, 2 }) do
+    world.choose("style", style)
+    world.choose("goal", style)
+    wait()
+    local job, finished = session().job, 0
+    assert(job and job.jobs and is_ready(world), "no plan before all is done")
+    for _, own in ipairs(job.jobs) do
+      if require("planner.layout").has_finished(own, style == 1 and "auto" or "standard") then finished = finished + 1 end
+    end
+    assert(finished == 1, "it waited for " .. finished .. " poles")
+    world.run()
+    local shown = session().plan
+    for _, plan in ipairs(session().result.plans) do
+      if plan.style == shown.style then assert(plan == shown, "the plan on screen is not the best one") end
+    end
+    assert(world.visible() == #shown.entities and is_ready(world))
+  end
+end)
+
 test("the automatic pole only takes poles that can be made", function()
   local world = fake.new()
   world.locked["medium-electric-pole"], world.locked["substation"], world.locked["big-electric-pole"] = true, true, true

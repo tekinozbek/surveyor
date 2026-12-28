@@ -359,18 +359,22 @@ function planning.progress(job, style)
   return planner_of(job).progress(job, style)
 end
 
--- Like layout.partial. Returns nil until the style is done for all poles, and always for wells.
+-- Like layout.partial. Returns nil always for wells. With several poles, it is the best plan of
+-- those that are done with the style, and `poles_done` is how many those are. Another pole can still
+-- turn out better.
 function planning.partial(job, style)
   if job.kind == "wells" or job.kind == "well-poles" then return nil end
   if job.kind ~= "ore-poles" then return layout.partial(job, style) end
+  local count = 0
   for _, own in ipairs(job.jobs) do
-    if not layout.has_finished(own, style) then return nil end
+    if layout.has_finished(own, style) then count = count + 1 end
   end
+  if count == 0 then return nil end
   local plan = best_of(job, function(own)
     local result = layout.partial(own, style)
     return result and result.best
   end)
-  return plan and { best = plan, plans = { plan }, target = job.jobs[1].target } or nil
+  return plan and { best = plan, plans = { plan }, target = job.jobs[1].target, poles_done = count } or nil
 end
 
 function planning.result(job)

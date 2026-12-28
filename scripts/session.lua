@@ -301,11 +301,12 @@ function session.start(player, surface, area)
 end
 
 -- Is the last result better than the plan on screen? The Auto layout shows its own plan first,
--- and takes one of the other layouts if that turns out better.
+-- and takes one of the other layouts if that turns out better. The automatic pole shows the plan of
+-- the first pole, and takes another pole if that turns out better.
 local function found_better(current, options)
-  if not current.has_all_layouts or options.style ~= "auto" or not current.result or not current.plan then return false end
+  if not current.result or not current.plan then return false end
   for _, plan in ipairs(current.result.plans) do
-    if plan.style == "auto" then return plan.made_from ~= current.plan.made_from or plan.pole ~= current.plan.pole end
+    if plan.style == options.style then return plan.made_from ~= current.plan.made_from or plan.pole ~= current.plan.pole end
   end
   return false
 end
@@ -316,15 +317,16 @@ local function advance(player, current, budget)
   -- The options were checked when the job started. Doing that each tick would take too long.
   local job, options = current.job, storage.options[player.index]
   local is_done = planning.step(job, budget)
-  if not current.is_stale and not is_done then return end
   local result, problem
   if is_done then
     current.job = nil
     result, problem = planning.result(job)
   else
     result = planning.partial(job, options.style)
+    -- With a plan on screen, only another pole can bring news before the end.
+    if not current.is_stale and (not result or result.poles_done == current.poles_done) then return end
   end
-  current.result = result or current.result
+  current.result, current.poles_done = result or current.result, result and result.poles_done
   current.has_all_layouts = is_done and result ~= nil and not current.is_well
   if not current.is_stale and not found_better(current, options) then return end
   if is_done then current.problem = problem end
@@ -422,7 +424,7 @@ local function go_on(player, current)
     planning.prefer(current.job, options.style)
     guarded(current, function()
       local result = planning.partial(current.job, options.style)
-      current.result = result or current.result
+      current.result, current.poles_done = result or current.result, result and result.poles_done
       if result then show_plan(player, current) end
     end)
   elseif current.has_all_layouts then
