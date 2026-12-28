@@ -34,7 +34,7 @@ script.on_init(function()
   do -- uranium on both sides of copper: the drills on copper pass no acid on
     for _,dir in ipairs{"east","south"} do local s=surface()
       for y=-9,9 do for x=-20,20 do s.create_entity{name=math.abs(x)>8 and "uranium-ore" or "copper-ore",position={x+.5,y+.5},amount=100000} end end
-      local req,err=survey.request(s,{{-24,-24},{24,24}},"uranium-ore",true,equipment.drill(f,"electric-mining-drill"),equipment.belt(f,"fast-transport-belt","electric-mining-drill"),{equipment.pole("medium-electric-pole")},pipe)
+      local req,err=survey.request(s,{{-24,-24},{24,24}},"uranium-ore",{"uranium-ore","copper-ore"},equipment.drill(f,"electric-mining-drill"),equipment.belt(f,"fast-transport-belt","electric-mining-drill"),{equipment.pole("medium-electric-pole")},pipe)
       assert(req,err) req.direction=dir local r,e=layout.plan(req) assert(r,e) finish(s,r.best,"uranium and copper "..dir.." "..r.best.style) end
     say("can mix",survey.can_mix{"iron-ore","uranium-ore"},"mix picture",helpers.is_valid_sprite_path(shared.mix_sprite))
     local s=surface() for i=0,5 do s.create_entity{name="crude-oil",position={i*15-40+.5,.5},amount=300000} end s.create_entity{name="pumpjack",position={-9.5,.5},force=f}

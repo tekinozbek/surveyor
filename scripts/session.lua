@@ -171,7 +171,7 @@ local function make_request(player, current, options)
   local drill = equipment.drill(force, options.drill, in_slots(options.drill_modules, options.drill))
   local poles = drill.electric and get_poles(current, options) or {}
   local request, scope = survey.request(
-    surface, current.area, current.target, current.allow_mixed, drill,
+    surface, current.area, current.target, current.allow_mixed and current.solids or nil, drill,
     equipment.belt(force, options.belt, options.drill), poles, current.pipe, old_force(player, current), force, current.scope)
   if not request then return nil, scope end
   request.goal, request.direction = options.goal, options.direction
@@ -267,15 +267,15 @@ function session.start(player, surface, area)
   local function tell(...) player.create_local_flying_text({ text = { ... }, create_at_cursor = true }) end
   local found, counts = survey.ores(surface, area, player.force)
   if #found == 0 then return tell("surveyor-message.no-ore") end
-  local tiles, ores, solids, is_locked = 0, {}, {}, false
-  for _, name in ipairs(found) do
-    if not survey.is_well(name) then tiles = tiles + counts[name] end
-  end
+  local tiles, ores, solids, is_locked, is_too_big = 0, {}, {}, false, false
   -- What can't be planned is left out, so that the player can still plan the rest.
-  if tiles > MAX_ORE_TILES then tell("surveyor-message.too-big", MAX_ORE_TILES) end
   for _, name in ipairs(found) do
     if not survey.is_well(name) then
-      if tiles <= MAX_ORE_TILES then ores[#ores + 1], solids[#solids + 1] = name, name end
+      if counts[name] <= MAX_ORE_TILES then
+        ores[#ores + 1], solids[#solids + 1], tiles = name, name, tiles + counts[name]
+      else
+        is_too_big = true
+      end
     elseif counts[name] > MAX_WELLS then
       tell("surveyor-message.too-many-wells", MAX_WELLS)
     elseif #equipment.jacks(player.force, prototypes.entity[name].resource_category) == 0 then
@@ -284,6 +284,7 @@ function session.start(player, surface, area)
       ores[#ores + 1] = name
     end
   end
+  if is_too_big then tell("surveyor-message.too-big", MAX_ORE_TILES) end
   if #ores == 0 then
     if is_locked then tell("surveyor-message.no-equipment") end
     return
@@ -291,7 +292,7 @@ function session.start(player, surface, area)
 
   local current = {
     surface_index = surface.index, area = area, ores = ores, solids = solids, target = ores[1],
-    can_mix = survey.can_mix(solids), allow_mixed = false, replace = false,
+    can_mix = tiles <= MAX_ORE_TILES and survey.can_mix(solids), allow_mixed = false, replace = false,
   }
   if not find_equipment(player, current) then return tell("surveyor-message.no-equipment") end
   session.close(player.index)

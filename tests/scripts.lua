@@ -544,6 +544,34 @@ test("empty selections and huge patches only show a message", function()
   assert(world.texts[2] == "surveyor-message.too-big" and not session())
 end)
 
+test("two large ores can be selected together, but not mixed", function()
+  local world = fake.new()
+  for y = 0, 59 do for x = 0, 179 do world.add(x < 90 and "iron-ore" or "copper-ore", x, y) end end
+  world.select(0, 0, 180, 60)
+  assert(session() and #world.texts == 0, world.texts[1])
+  assert(#session().ores == 2 and not session().can_mix and not world.find("ore", "mix"), "too much ore to mix")
+  world.click("cancel")
+  -- One that is too big by itself is left out.
+  for y = 60, 139 do for x = 0, 89 do world.add("iron-ore", x, y) end end
+  world.select(0, 0, 180, 140)
+  assert(world.texts[1] == "surveyor-message.too-big" and #session().ores == 1 and session().target == "copper-ore")
+end)
+
+test("an ore that is too big stays out of a mix of the others", function()
+  local world = fake.new()
+  for y = 0, 100 do for x = 0, 100 do world.add("iron-ore", x, y) end end
+  patch(world, "copper-ore", 10, 111, 9)
+  patch(world, "uranium-ore", 32, 111, 9)
+  world.select(-5, -5, 105, 125)
+  assert(world.texts[1] == "surveyor-message.too-big" and #session().ores == 2)
+  world.click("ore", "mix")
+  local scope = session().scope
+  assert(#scope.ores == 2, "the mix has " .. table.concat(scope.ores, ", "))
+  for _, tile in ipairs(scope.resources) do
+    assert((tile.name == "iron-ore") == (tile.is_foreign or false), tile.name .. " is on the wrong list")
+  end
+end)
+
 test("ore that needs a fluid gets pipes, and no drill without a connection", function()
   local world = fake.new()
   patch(world, "uranium-ore", 0, 0, 9)

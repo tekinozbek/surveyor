@@ -65,8 +65,8 @@ This option turns itself off again for the next patch.
 
 - New belts and pipes never connect to the ones you already have.
 - You connect the belts, pipes and power to the rest of your factory yourself.
-- You can select up to 10,000 tiles of ore, or 60 wells, at a time. Patches that are far apart need
-  a plan each.
+- You can select up to 10,000 tiles of each ore, or 60 wells, at a time. To mix ores, 10,000 tiles is
+  the most for all of them together. Patches that are far apart need a plan each.
 - Ore and wells in parts of the map that you have not explored are left out.
 - Equipment from other mods works too, if it is square and works like the normal kind.
 
