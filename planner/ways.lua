@@ -123,6 +123,10 @@ local function add_node(work, search, x, y, direction, spent, from, passed)
   local grid = work.grid
   local state = geometry.key(grid, x, y) * 5 + (direction and direction / 4 + 1 or 0)
   if search.done[state] then return end
+  -- Many ways lead to the same tile. Only the first of the cheapest is of use.
+  local before = search.least[state]
+  if before and before <= spent then return end
+  search.least[state] = spent
   local left = math.min(x - grid.x0, grid.x1 - x, y - grid.y0, grid.y1 - y)
   push(search.heap, {
     x = x, y = y, direction = direction, spent = spent, from = from, passed = passed, state = state,
@@ -133,7 +137,7 @@ end
 -- Starts looking for the way of one end.
 local function start_search(work, number)
   local belt = work.ends[number]
-  work.search = { heap = {}, done = {}, nodes = {}, number = number }
+  work.search = { heap = {}, done = {}, least = {}, nodes = {}, number = number }
   add_node(work, work.search, belt.x, belt.y, belt.direction, 0)
 end
 
