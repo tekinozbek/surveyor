@@ -1,0 +1,57 @@
+# Runs all tests on every push: the planner, the scripts, and the checks in headless Factorio.
+name: Tests
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # stops at the first error, in a pipe too
+
+jobs:
+  # The full set is too much for one machine, so 8 of them each run 4 of its 32 parts.
+  planner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y lua5.2
+      - run: bash tests/run-parts.sh 32 $((${{ matrix.machine }} * 4 + 1)) 4
+
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y lua5.2
+      - run: lua5.2 tests/scripts.lua
+
+  # Not the timing check: it only measures.
+  game:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [apart, replace, fluids 9001, dense 9001, poles 9001, patches 30, choice 60]
+    steps:
+      - uses: actions/checkout@v7
+      # The newest stable version, the one that players have, checked against the published checksum.
+      - name: Get headless Factorio
+        run: |
+          version=$(curl -fsSL --retry 3 https://factorio.com/api/latest-releases | jq -r .stable.headless)
+          file=factorio-headless_linux_$version.tar.xz
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$file" "https://factorio.com/get-download/$version/headless/linux64"
+          curl -fsSL --retry 3 https://www.factorio.com/download/sha256sums/ | grep " $file$" | sha256sum -c -
+          tar xf "$file"
+      - run: bash tests/engine/run-check.sh ${{ matrix.check }}
+        env:
+          FACTORIO: ${{ runner.temp }}/factorio
