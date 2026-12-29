@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.2
+Date: 2026-12-29
+  Features:
+    - Let Surveyor pick the power pole, with the new Auto button in the pole row. The menu shows
+      which pole it chose.
+  Changes:
+    - Planning is faster, and the game stutters less while a plan is made.
+    - Changing an option on a large patch no longer reads all of the ore again each time.
+    - The limit of 10,000 tiles now counts for each ore. To mix ores, it still counts for all of
+      them together.
+    - The tooltip of Destroy entities is shorter.
+  Bugfixes:
+    - Fixed that a mix could include ore next to your selection.
+    - Fixed that planning started from zero after you looked at a layout that does not fit.
+    - Fixed that the game could freeze, or belts could overlap, with the Auto layout and modded
+      drills that do not drop their ore in the middle.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.1
 Date: 2026-12-27
   Changes:
