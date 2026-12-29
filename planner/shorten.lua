@@ -62,7 +62,9 @@ local function read(job, field, entities)
     local ahead
     repeat
       x, y = x + step[1], y + step[2]
-      ahead = belts[geometry.key(grid, x, y)]
+      local is_inside = geometry.contains(grid, x, y)
+      if not is_inside and belt.entity.kind == "tunnel-in" then error("an underground belt has no exit") end
+      ahead = is_inside and belts[geometry.key(grid, x, y)] or nil
     until belt.entity.kind ~= "tunnel-in" or ahead and ahead.entity.kind == "tunnel-out" and ahead.direction == belt.direction
     if ahead then
       ahead.from[#ahead.from + 1] = key

@@ -83,6 +83,7 @@ function ways.read(grid, pieces)
       local other
       repeat
         x, y = x + step[1], y + step[2]
+        if not geometry.contains(grid, x, y) then error("an underground belt has no exit") end
         local key = geometry.key(grid, x, y)
         line[key], other = true, there[key]
       until other and other.kind == "tunnel-out" and (other.direction or EAST) == direction

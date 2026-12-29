@@ -1,6 +1,7 @@
 -- Everything tests/run.lua checks about the planner, as a list of cases. A case has a name, a
 -- `run` that returns what is wrong or nil, and `quick` if the quick set has it.
 
+local auto_belts = require("planner.auto_belts")
 local geometry = require("planner.geometry")
 local lasting = require("planner.lasting")
 local layout = require("planner.layout")
@@ -687,6 +688,32 @@ test("drills that drop their ore off the middle get sound plans", function()
       if fault then return "size " .. size .. ", " .. output_x .. ": " .. fault end
     end
   end
+end)
+
+test("rows that split never have two belts on one tile", function()
+  local lay, fault, splits = auto_belts.lay_rows, nil, 0
+  auto_belts.lay_rows = function(...)
+    local laid, seen = lay(...), {}
+    for _, belt in ipairs(laid and laid.belts or {}) do if belt.is_joining then splits = splits + 1 end end
+    for _, piece in ipairs(laid and laid.pieces or {}) do
+      local id = piece.x .. "," .. piece.y
+      if seen[id] then fault = "two belts at " .. id end
+      seen[id] = true
+    end
+    return laid
+  end
+  local ore = {}
+  for y = 0, 11 do for x = 0, 84 do ore[#ore + 1] = { x = x, y = y, name = "iron-ore", amount = 1000 } end end
+  for _, drill in ipairs({ { 2, -0.5 }, { 2, 0.5 }, { 3, -1 }, { 3, 0 }, { 3, 1 } }) do
+    local size, output_x = drill[1], drill[2]
+    local ok, problem = pcall(layout.plan, request({ resources = ore, style = "auto", belt = support.belts.yellow, drill = {
+      name = "drill", size = size, radius = size / 2 + 0.49, speed = 0.75, electric = true, output_x = output_x,
+    } }))
+    fault = fault or not ok and problem
+    if fault then fault = "size " .. size .. ", " .. output_x .. ": " .. fault break end
+  end
+  auto_belts.lay_rows = lay
+  return fault or splits == 0 and "no row was split" or nil
 end)
 
 -- Small patches with old belts in them, and drills of many sizes. Without underground belts, each

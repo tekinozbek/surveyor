@@ -400,7 +400,7 @@ end
 -- or above (way -1) the drills. Two rows can also share that belt, each on its own lane.
 local function split_options(search, r, way, state)
   local size, values, line, grid, ore = search.size, search.values, rows.line(search, r), search.grid, search.field.ore
-  local finish, half_width = search.finish, max(search.spec.out_south, search.spec.out_north)
+  local finish = search.finish
   local r2 = r + way * (size + 1)
   if r2 <= grid.y0 or r2 >= grid.y1 then return end
   local express = rows.line(search, r2)
@@ -409,6 +409,7 @@ local function split_options(search, r, way, state)
   local direct, east = line.direct, state.east
   local crossed = way == 1 and 2 or 1 -- the side that the belt crosses
   local other = 3 - crossed
+  local out = other == 1 and search.spec.out_south or search.spec.out_north -- where drills there drop
   local best, half
   for _, part in ipairs(line.parts) do
     local west, counts = {}, {}
@@ -425,9 +426,10 @@ local function split_options(search, r, way, state)
       for x = max(part[1] + 1, leaving[1], ore.x0), min(part[2], finish - 1) do
         if can_turn_off(search, r, way, x, line, express) then
           local east_crossed = direct and value_at(east[crossed], x + 1, -1) or 0
-          -- On the other side, the drills can meet a little before or after the turn.
+          -- On the other side, the drills can meet a little before or after the turn, as long as those
+          -- in the west drop before it, and those in the east after it.
           local top, column, east_other = -huge, nil, 0
-          for c = x - half_width + 1, x + half_width do
+          for c = x + 1 - out, x + size - 1 - out do
             local from_east = direct and value_at(east[other], c, -1) or 0
             local value = value_at(west[other], c, 1) + from_east
             if value > top then top, column, east_other = value, c, from_east end
