@@ -271,7 +271,10 @@ function session.start(player, surface, area)
   -- What can't be planned is left out, so that the player can still plan the rest.
   for _, name in ipairs(found) do
     if not survey.is_well(name) then
-      if counts[name] <= MAX_ORE_TILES then
+      local category, fluid = prototypes.entity[name].resource_category, survey.required_fluid(name)
+      if #equipment.drills(player.force, category, fluid ~= nil) == 0 then
+        is_locked = true
+      elseif counts[name] <= MAX_ORE_TILES then
         ores[#ores + 1], solids[#solids + 1], tiles = name, name, tiles + counts[name]
       else
         is_too_big = true
