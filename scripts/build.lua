@@ -56,26 +56,31 @@ end
 
 -- Places the ghosts, and marks trees and rocks in the way for removal. It is one undo step
 -- when a player is given. old: buildings to take down as well, from replace.find. Returns how
--- many ghosts were placed.
+-- many ghosts were placed, and how many things in the way could not be marked for removal.
 function build.place(plan, surface, force, player, old)
   local undo_index = player and 0 or nil
+  local placed, refused, poles = 0, {}, {}
   local function next_step()
     if player then undo_index = 1 end
   end
-
-  -- A ghost is gone right away, and anything else waits for robots.
-  for _, entity in ipairs(old or {}) do
-    if entity.valid and entity.order_deconstruction(force, player, undo_index) then next_step() end
+  local function remove(entity)
+    -- A big rock can be in the way of several things. Ask only once, and count it once.
+    for _, other in ipairs(refused) do if other == entity then return end end
+    if entity.order_deconstruction(force, player, undo_index) then next_step() end
+    -- A ghost is gone right away, and anything else waits for robots.
+    if entity.valid and not entity.to_be_deconstructed() then refused[#refused + 1] = entity end
   end
-  local placed, poles = 0, {}
+
+  for _, entity in ipairs(old or {}) do
+    if entity.valid then remove(entity) end
+  end
   for _, entity in ipairs(plan.entities) do
     local left, top, right, bottom = footprint(entity)
     local in_the_way = surface.find_entities_filtered({
       area = { { left + 0.01, top + 0.01 }, { right - 0.01, bottom - 0.01 } }, type = survey.clearable,
     })
     for _, obstacle in ipairs(in_the_way) do
-      if obstacle.valid and survey.is_clearable(obstacle) and not obstacle.to_be_deconstructed()
-        and obstacle.order_deconstruction(force, player, undo_index) then next_step() end
+      if obstacle.valid and survey.is_clearable(obstacle) and not obstacle.to_be_deconstructed() then remove(obstacle) end
     end
     local ghost = surface.create_entity({
       name = "entity-ghost", inner_name = entity.name, position = { entity.x, entity.y },
@@ -98,7 +103,7 @@ function build.place(plan, surface, force, player, old)
     if pole.valid then left[#left + 1] = pole end
   end
   wires.join(left)
-  return placed
+  return placed, #refused
 end
 
 return build

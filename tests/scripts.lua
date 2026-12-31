@@ -98,6 +98,7 @@ test("another mod may build or remove the ghosts as soon as they are placed", fu
   world.click("approve")
   assert(built == #plan.entities, "the other mod was not told about every ghost")
   assert(with_modules == plan.stats.drills, "a drill had no modules yet when the other mod saw it")
+  assert(#world.texts == 0, "it says that something is wrong")
 end)
 
 test("a curved rail blocks both of its boxes", function()
@@ -421,6 +422,42 @@ test("a drill for ore stays when an oil field is planned next to it", function()
   assert(session().old_count == 2, session().old_count .. " marked")
   world.click("approve")
   assert(close.to_be_deconstructed() and jack.to_be_deconstructed() and not drill.to_be_deconstructed())
+end)
+
+test("the player hears about ghosts and removals that fail", function()
+  local world, old = with_old_outpost()
+  world.select(-12, -12, 12, 12)
+  world.check("replace", true)
+  world.run()
+  local create, failed, total = world.surface.create_entity, 0, #session().plan.entities
+  world.surface.create_entity = function(options)
+    if options.inner_name:find("drill") and failed == 0 then
+      failed = 1
+      return nil
+    end
+    return create(options)
+  end
+  for _, entity in ipairs(old) do
+    if entity.type == "mining-drill" then entity.order_deconstruction = function() return false end end
+  end
+  world.click("approve")
+  assert(failed == 1 and #world.ghosts() == total - 1)
+  local texts = table.concat(world.texts, " ")
+  assert(texts == "surveyor-message.not-placed surveyor-message.not-removed", texts)
+  for i, ghost in ipairs(world.ghosts()) do assert(i == 1 or ghost.options.undo_index == 1, "not one undo step") end
+end)
+
+test("a big rock that can't be removed counts once", function()
+  local world = fake.new()
+  patch(world, "iron-ore", 0, 0, 9)
+  local asked, said = 0, nil
+  local rock = world.add("tree", 0, 0, 1, { bounding_box = { left_top = { x = -2, y = -2 }, right_bottom = { x = 3, y = 3 } } })
+  rock.order_deconstruction = function() asked = asked + 1 return false end
+  world.select(-12, -12, 12, 12)
+  world.run()
+  world.player.print = function(text) said = text end
+  world.click("approve")
+  assert(asked == 1 and said[1] == "surveyor-message.not-removed" and said[2] == 1, "asked " .. asked .. " times")
 end)
 
 test("trees are marked for removal, and only on approval", function()

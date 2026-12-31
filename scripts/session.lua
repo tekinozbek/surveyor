@@ -383,7 +383,11 @@ local function approve(player, current)
     end
   end
   session.close(player.index)
-  build.place(plan, surface, player.force, player, old)
+  local placed, refused = build.place(plan, surface, player.force, player, old)
+  if placed < #plan.entities then
+    player.print({ "surveyor-message.not-placed", #plan.entities - placed, #plan.entities })
+  end
+  if refused > 0 then player.print({ "surveyor-message.not-removed", refused }) end
 end
 
 -- Adds the wells nearby that the player may have missed.
