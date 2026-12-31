@@ -1373,6 +1373,23 @@ test("the check for long wires stops at the first short gap", function()
   if count > 15000 then return "it takes " .. count .. " thousand instructions" end
 end)
 
+test("every layout works or says no with drills of one tile", function()
+  local ore = support.patch(function(x, y) return support.disc(x, y, 8) end)
+  for _, radius in ipairs({ 0.49, 1.49, 2.49 }) do
+    for _, pole in ipairs({ support.poles.small, support.poles.substation }) do
+      for _, style in ipairs(layout.styles) do
+        local asked = {
+          resources = ore, belt = support.belts.yellow, pole = pole, direction = "east", style = style,
+          drill = { name = "tiny", size = 1, radius = radius, speed = 0.5, electric = true, output_x = 0 },
+        }
+        local result, problem = layout.plan(asked)
+        local fault = result and support.fault(asked, result.best) or not result and problem ~= "no-layout" and problem
+        if fault then return style .. ": " .. fault end
+      end
+    end
+  end
+end)
+
 test("the automatic pole for wells: few small ones, or substations with beacons", function()
   -- With beacons all around, substations leave more room for them than many small poles.
   local wells_close = { { x = 0.5, y = 0.5, rate = 10 }, { x = 6.5, y = 0.5, rate = 10 } }

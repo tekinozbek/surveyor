@@ -400,6 +400,8 @@ end
 -- or above (way -1) the drills. Two rows can also share that belt, each on its own lane.
 local function split_options(search, r, way, state)
   local size, values, line, grid, ore = search.size, search.values, rows.line(search, r), search.grid, search.field.ore
+  -- Drills of one tile leave no room for the turn between them.
+  if size == 1 then return end
   local finish = search.finish
   local r2 = r + way * (size + 1)
   if r2 <= grid.y0 or r2 >= grid.y1 then return end
