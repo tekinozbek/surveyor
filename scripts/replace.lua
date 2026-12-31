@@ -70,10 +70,18 @@ local function connects(map, entity, scope)
   return false
 end
 
--- Is this a drill, or the ghost of one, that reaches the ore or wells to mine?
+-- Can this drill mine any of these ores? One for ore can't use an oil well, for example.
+local function can_mine(prototype, ores)
+  for _, name in ipairs(ores) do
+    if prototype.resource_categories[prototypes.entity[name].resource_category] then return true end
+  end
+  return false
+end
+
+-- Is this a drill, or the ghost of one, that mines the same ore or wells as the plan?
 local function mines_same_ore(entity, surface, scope)
   local prototype = entity.type == "entity-ghost" and entity.ghost_prototype or entity.prototype
-  if prototype.type ~= "mining-drill" then return false end
+  if prototype.type ~= "mining-drill" or not can_mine(prototype, scope.ores) then return false end
   local radius, position, selected = prototype.get_mining_drill_radius(), entity.position, scope.selected
   for _, well in ipairs(scope.added or {}) do
     if math.abs(well.x - position.x) <= radius and math.abs(well.y - position.y) <= radius then return true end
