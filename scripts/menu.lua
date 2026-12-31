@@ -234,6 +234,11 @@ local function add_separator(parent)
   line.style.bottom_margin = 12
 end
 
+-- Is the plan on screen the one for the options in the menu?
+local function is_current(session)
+  return session.plan ~= nil and not session.is_stale
+end
+
 -- What the player should know about the plan on screen, most important first, each with
 -- the style for its label.
 local function find_notes(session)
@@ -248,7 +253,8 @@ local function find_notes(session)
     notes[#notes].button = { caption = { "surveyor-menu.add-wells" }, tooltip = { "surveyor-menu.add-wells-tooltip" }, tags = tag("add_wells") }
   end
   if session.needs_research then note("bold_label", "surveyor-menu.needs-research") end
-  if session.plan and (session.old_count or 0) > 0 then
+  -- An old plan that can't be approved won't remove anything.
+  if (is_current(session) or session.plan and session.job) and (session.old_count or 0) > 0 then
     note("bold_label", "surveyor-menu.removes", session.old_count)
     notes[#notes].name, notes[#notes].color = "removes", HIGHLIGHT
   end
@@ -273,11 +279,6 @@ local function find_notes(session)
   end
   if session.needs_fluid and not session.needs_research then note("label", "surveyor-menu.needs-fluid") end
   return notes
-end
-
--- Is the plan on screen the one for the options in the menu?
-local function is_current(session)
-  return session.plan ~= nil and not session.is_stale
 end
 
 -- The status has the same parts and height while planning and after, so that the menu

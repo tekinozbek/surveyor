@@ -13,19 +13,23 @@ It works with and without Space Age.
 3. Change the options until you like the plan.
 4. Click **Approve** to place ghosts. Trees and rocks in the way are marked for removal.
 
-You only see equipment that you can already make.
+You see the equipment that you can already make. If you can't make any drill, belt or pole that works
+here, you see all of them, so that you can still plan. Oil needs a pumpjack that you can make.
 
 ## Ore
 
 - Choose the drill, the belt and the power pole.
 - The button with the letter A in the pole row picks the pole for you. Surveyor plans with the best
-  1x1 pole and the best larger one, and keeps the better plan. If water splits the ore, it also tries
-  the pole with the longest wire. The menu shows which pole it chose. You see the plan
-  with the first pole as soon as it is ready, and it changes if another pole turns out better.
+  1x1 pole and the best larger one, and keeps the better plan. If water or something else splits the
+  ore, and a longer wire could help, it also tries the pole with the longest wire. The menu shows
+  which pole it chose. You see the plan with the first pole as soon as it is ready, and it changes
+  if another pole turns out better.
 - Pick a module for each slot of the drills, or leave it empty. The output counts them.
 - **Layout** is the pattern of the drills. **Standard**, **Compact** and **Sparse** have straight
-  rows. **Tight** and **Woven** fit more drills, but they need small or medium poles.
-  Layouts that don't work with your equipment are gray in the list.
+  rows. **Tight** and **Woven** fit more drills. With electric drills, they need 1x1 poles and
+  underground belts. **Woven** also needs a drill with an odd width that drops its ore in the
+  middle, and underground belts that are long enough to pass under it. It doesn't work for ore that
+  needs a fluid. Layouts that don't work with your equipment are gray in the list.
 - The **Auto** layout mixes these patterns to fit the patch and what is in the way. It uses one of
   the others if that is better. It looks at the output until half of the ore is mined, so drills that
   soon run out count for less.
@@ -35,29 +39,36 @@ You only see equipment that you can already make.
 - **Goal** is what matters most: a bit of everything, the most output, or the fewest drills.
 - **Belt direction** is the side where the belts leave. **Auto** picks one for you.
 - Belts and drills go around water, cliffs and buildings, and reach ore behind them where they can.
-- If you selected several ores, pick one, or the last button to mix them all on the same belts.
-- Ore that needs a fluid, such as uranium, gets pipes to all drills that mine it.
+- **Skip drills the belts have no room for** adds no more drills to a side of a belt once it is full.
+  The last drill can still dig more than fits. Some ore may not be mined.
+- If you selected several ores, pick one. If one drill can mine them all, the last button mixes them
+  on the same belts.
+- For ore that needs a fluid, such as uranium, Surveyor connects the drills that mine it. You bring
+  the fluid.
 - The menu shows the output, how full the belts are, and how much ore is missed. Missed ore has a
   red shade in the preview.
 
 ## Oil
 
-- Every well gets a pumpjack, joined by as few pipes as Surveyor can find.
+- The wells get pumpjacks, joined by as few pipes as Surveyor can find. A well is left out if there is
+  no room for its pumpjack or pipes, or no way to get power to it. The menu shows how many are used.
 - The button with the letter A in the pole row picks the pole here too. It takes hardly any extra time.
 - Pick a module for each slot of the pumpjacks, or leave it empty.
 - If there are more wells close by that you did not select, the menu tells you, and a button adds
-  them to the plan.
+  them to the plan, up to 60 wells in all.
 - You can add beacons, with speed modules, efficiency modules or none.
 
 ## Build over an old outpost
 
 Turn on **Destroy entities** to plan as if your old outpost was not there. A mark shows on
-everything that will be taken down. Robots only start on it when you approve.
+everything that will be taken down, so check the marks first. When you approve, robots take down the
+marked buildings, and marked ghosts are gone right away.
 
-- Your drills on the selected ore always go.
-- Belts, inserters, pipes, power poles and beacons only go if they are in the way, or if they would
-  connect to the new belts or pipes.
-- All other buildings stay, and so does everything that belongs to someone else.
+- Drills and pumpjacks that mine the selected ore or wells always go.
+- Other drills, belts, inserters, pipes, power poles and beacons only go if they are in the way, or if
+  they would connect to the new belts or pipes.
+- All other buildings stay, such as chests and walls. Everything of other teams stays too, but what
+  others on your team built can go.
 
 This option turns itself off again for the next patch.
 
@@ -74,9 +85,9 @@ This option turns itself off again for the next patch.
 
 1. Select the patch again, and choose the options that cause the problem.
 2. Click the small export button at the top of the menu, or type `/surveyor-export` in the console.
-3. Copy all of the text. It holds the patch, your options, and a list of your mods.
+3. Copy all of the text. It holds the patch, your equipment, and a list of your mods.
 4. Open a [new issue](https://github.com/tekinozbek/surveyor/issues/new), paste the text, and say
-   what went wrong. A screenshot helps too.
+   what went wrong and which layout you chose. A screenshot helps too.
 
 If the game shows an error or closes, add your [log file](https://wiki.factorio.com/Log_file) instead.
 It is `factorio-current.log`, or `factorio-previous.log` if you have started the game again since. The
