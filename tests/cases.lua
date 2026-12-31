@@ -345,6 +345,40 @@ for seed = 1, 4 do
   end
 end
 
+test("a pumpjack without room for a pipe is left out", function()
+  -- All the tiles around the pumpjack at 0, 0 that its outlet can face.
+  local outlets = {}
+  for _, a in ipairs({ -1, 1 }) do
+    for _, b in ipairs({ -2, 2 }) do
+      outlets[#outlets + 1] = { x = a, y = b }
+      outlets[#outlets + 1] = { x = b, y = a }
+    end
+  end
+  local walled, far = { x = 0.5, y = 0.5, rate = 10 }, { x = 20.5, y = 0.5, rate = 5 }
+  local result, problem = plan_field(field_request(1, 1, { wells = { walled }, blocked = outlets }))
+  if result or problem ~= "no-layout" then return "it is planned anyway" end
+  -- The other one stays, also if it gives less.
+  local best = wells.plan(field_request(1, 1, { wells = { walled, far }, blocked = outlets })).best
+  if best.stats.drills ~= 1 or best.stats.output ~= 5 then return "the wrong pumpjack stays" end
+  for free = 1, #outlets do
+    local others = {}
+    for i, tile in ipairs(outlets) do if i ~= free then others[#others + 1] = tile end end
+    local asked = field_request(1, 1, { wells = { walled }, blocked = others })
+    best = wells.plan(asked).best
+    local fault = support.wells_fault(asked, best)
+    if fault then return fault end
+    for _, entity in ipairs(best.entities) do
+      if entity.kind == "drill" then
+        local port = support.machine_ports(entity, support.jack.fluid_ports)[1]
+        local step = ({ [0] = { 0, -1 }, [4] = { 1, 0 }, [8] = { 0, 1 }, [12] = { -1, 0 } })[port.direction]
+        if port.x + step[1] ~= outlets[free].x or port.y + step[2] ~= outlets[free].y then return "it faces an obstacle" end
+      elseif entity.x == outlets[free].x + 0.5 and entity.y == outlets[free].y + 0.5 then
+        return "a pole is in front of the only outlet"
+      end
+    end
+  end
+end)
+
 test("beacons that only save energy still reach every pumpjack", function()
   local saver = { useful_count = 1, speed = 0, modules = {} }
   for key, value in pairs(support.beacon) do saver[key] = saver[key] or value end

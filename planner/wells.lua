@@ -160,8 +160,8 @@ local function find_taken(job, with_blocked)
   return taken
 end
 
--- Every way to turn a pumpjack without connecting it to what is there, as ports that each say
--- how it faces.
+-- Every way to turn a pumpjack that leaves room for a pipe and doesn't connect it to what is there,
+-- as ports that each say how it faces.
 local function ways_to_face(job, jack)
   local ports, seen = {}, {}
   for mirror = 0, job.jack.can_mirror and 1 or 0 do
@@ -169,8 +169,8 @@ local function ways_to_face(job, jack)
       local list = pipes.ports_of(job.jack.fluid_ports, job.jack.size, jack.x, jack.y, facing, mirror == 1)
       local is_apart = not existing.touches(job.existing, job.grid, list)
       for _, port in ipairs(list) do
-        local id = port.x .. "," .. port.y .. "," .. port.dir
-        if is_apart and not seen[id] then
+        local id, key = port.x .. "," .. port.y .. "," .. port.dir, geometry.key(job.grid, port.x, port.y)
+        if is_apart and not seen[id] and not job.blocked[key] and not job.existing.openings[key] then
           seen[id] = true
           port.facing, port.mirror = facing, mirror == 1
           ports[#ports + 1] = port
@@ -191,21 +191,15 @@ local function drop(job, lost)
   if #kept == 0 then job.done = true end
 end
 
--- The port that a pumpjack uses. One that is alone can use any, so take one with room.
-local function port_of(job, network, i)
-  local ports = network.ports[i]
-  if network.used[i] then return ports[network.used[i]] end
-  for _, port in ipairs(ports) do
-    local key = geometry.key(job.grid, port.x, port.y)
-    if not job.blocked[key] and not job.existing.openings[key] then return port end
-  end
-  return ports[1]
+-- The port that a pumpjack uses. One that is alone can use any.
+local function port_of(network, i)
+  return network.ports[i][network.used[i] or 1]
 end
 
 local function build_plan(job, network, placed, placed_beacons)
   local size, entities, ports, rate, short = job.jack.size, {}, {}, 0, 0
   for i, jack in ipairs(job.jacks) do
-    local port = port_of(job, network, i)
+    local port = port_of(network, i)
     ports[i] = port
     local count, speed_up = 0, 1
     if job.beacon then count, speed_up = beacons.effect_on(job.beacon, placed_beacons, jack, size) end
@@ -295,7 +289,7 @@ local function find_way_out(job, network, taken)
   end
   for _, pipe in ipairs(network.pipes) do spread(pipe.x, pipe.y, 0) end
   if #job.jacks == 1 then
-    local port = port_of(job, network, 1)
+    local port = port_of(network, 1)
     reach(port.x, port.y, 0)
   end
   while queue[head] do
@@ -320,7 +314,7 @@ local function find_taken_with(job, network, list)
     for _, pipe in ipairs(tiles) do taken[geometry.key(job.grid, pipe.x, pipe.y)] = true end
   end
   if #job.jacks == 1 then
-    local port = port_of(job, network, 1)
+    local port = port_of(network, 1)
     taken[geometry.key(job.grid, port.x, port.y)] = true
   end
   for _, beacon in ipairs(list) do

@@ -123,6 +123,8 @@ local function machine_ports(machine, fluid_ports)
   return list
 end
 
+support.machine_ports = machine_ports
+
 -- Every machine and pipe has to be on one network.
 local function check_pipes(machines, tubes, at, fluid_ports, pipe)
   local open, all = {}, {}
