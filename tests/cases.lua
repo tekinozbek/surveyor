@@ -1390,6 +1390,40 @@ test("every layout works or says no with drills of one tile", function()
   end
 end)
 
+test("pipes are drawn joined to every port of a pumpjack that they touch", function()
+  local step = { [0] = { 0, -1 }, [4] = { 1, 0 }, [8] = { 0, 1 }, [12] = { -1, 0 } }
+  local function port(x, y, direction)
+    return { direction = direction, positions = { { x, y }, { -y, x }, { -x, -y }, { y, -x } } }
+  end
+  local jack = {}
+  for key, value in pairs(support.jack) do jack[key] = value end
+  jack.fluid_ports = { port(0, -1, 0), port(1, -1, 0) }
+  local random, joined = 0, 0
+  local function pick(limit)
+    random = (random * 16807) % 2147483647
+    return random % limit
+  end
+  for field = 1, 2 do
+    random = field
+    local found, at = {}, {}
+    for i = 1, 8 do found[i] = { x = i % 3 * 7 + pick(3) + 0.5, y = math.floor(i / 3) * 7 + pick(3) + 0.5, rate = 10 } end
+    local result = wells.plan({ wells = found, jack = jack, pipe = support.pipe, pole = support.poles.medium })
+    for _, entity in ipairs(result and result.best.entities or {}) do
+      if entity.kind == "pipe" then at[math.floor(entity.x) .. "," .. math.floor(entity.y)] = entity end
+    end
+    for _, entity in ipairs(result and result.best.entities or {}) do
+      for _, own in ipairs(entity.kind == "drill" and support.machine_ports(entity, jack.fluid_ports) or {}) do
+        local pipe = at[own.x + step[own.direction][1] .. "," .. own.y + step[own.direction][2]]
+        if pipe then
+          joined = joined + 1
+          if math.floor(pipe.sides / 2 ^ ((own.direction + 8) % 16 / 4)) % 2 == 0 then return "a port is not joined in field " .. field end
+        end
+      end
+    end
+  end
+  if joined == 0 then return "no pipes at all" end
+end)
+
 test("the automatic pole for wells: few small ones, or substations with beacons", function()
   -- With beacons all around, substations leave more room for them than many small poles.
   local wells_close = { { x = 0.5, y = 0.5, rate = 10 }, { x = 6.5, y = 0.5, rate = 10 } }

@@ -200,7 +200,10 @@ local function build_plan(job, network, placed, placed_beacons)
   local size, entities, ports, rate, short = job.jack.size, {}, {}, 0, 0
   for i, jack in ipairs(job.jacks) do
     local port = port_of(network, i)
-    ports[i] = port
+    -- Pipes that pass another port of the pumpjack connect to it too.
+    for _, own in ipairs(pipes.ports_of(job.jack.fluid_ports, size, jack.x, jack.y, port.facing, port.mirror)) do
+      ports[#ports + 1] = own
+    end
     local count, speed_up = 0, 1
     if job.beacon then count, speed_up = beacons.effect_on(job.beacon, placed_beacons, jack, size) end
     if job.beacon and count < (job.beacons_each or 0) then short = short + 1 end
