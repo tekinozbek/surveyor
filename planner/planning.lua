@@ -120,6 +120,46 @@ local function split_land(request)
   return #pieces > 1 and pieces or nil
 end
 
+local BLOCK = 8
+
+-- Sorts tiles into blocks of BLOCK by BLOCK tiles.
+local function in_blocks(tiles)
+  local blocks, at = {}, {}
+  for _, tile in ipairs(tiles) do
+    local x, y = math.floor(tile.x / BLOCK), math.floor(tile.y / BLOCK)
+    local id = x .. "," .. y
+    if not at[id] then
+      at[id] = { x = x, y = y, tiles = {} }
+      blocks[#blocks + 1] = at[id]
+    end
+    table.insert(at[id].tiles, tile)
+  end
+  return blocks
+end
+
+-- The least that tiles of two blocks can be apart in one direction.
+local function least_apart(a, b) return math.max(0, (math.abs(a - b) - 1) * BLOCK + 1) end
+
+-- The smallest distance between two lists of tiles, squared. Stops at the first that is `enough` or
+-- less. There can be thousands of tiles, so it only compares those in blocks that are close.
+local function nearest_gap(edge, other, enough)
+  local nearest, others = math.huge, in_blocks(other)
+  for _, from in ipairs(in_blocks(edge)) do
+    for _, to in ipairs(others) do
+      if least_apart(from.x, to.x) ^ 2 + least_apart(from.y, to.y) ^ 2 < nearest then
+        for _, a in ipairs(from.tiles) do
+          for _, b in ipairs(to.tiles) do
+            local dx, dy = a.x - b.x, a.y - b.y
+            nearest = math.min(nearest, dx * dx + dy * dy)
+            if nearest <= enough then return nearest end
+          end
+        end
+      end
+    end
+  end
+  return nearest
+end
+
 -- Is there ore that wires of the length `short` may not reach from other ore, but wires of the length
 -- `long` can? The shore is often taken by drills and belts, so a wire only surely gets across a gap
 -- of half its length.
@@ -127,13 +167,7 @@ local function needs_long_wire(request, short, long)
   local pieces = split_land(request) or {}
   for i = 1, #pieces do
     for k = i + 1, #pieces do
-      local nearest = math.huge
-      for _, a in ipairs(pieces[i].edge) do
-        for _, b in ipairs(pieces[k].edge) do
-          local dx, dy = a.x - b.x, a.y - b.y
-          nearest = math.min(nearest, dx * dx + dy * dy)
-        end
-      end
+      local nearest = nearest_gap(pieces[i].edge, pieces[k].edge, short * short / 4)
       if nearest > short * short / 4 and nearest <= long * long then return true end
     end
   end

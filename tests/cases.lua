@@ -1341,6 +1341,38 @@ test("long wires are only tried if the ore is split", function()
   if tries(river) ~= 3 then return "not tried across a river" end
 end)
 
+test("the check for long wires compares only tiles that are close", function()
+  -- Too far apart for the short wires, so there is no short gap to stop at.
+  local ore, wall = {}, {}
+  for x = 1, 2000 do
+    for _, y in ipairs({ 0, 18 }) do ore[#ore + 1] = { x = x, y = y, name = "iron-ore", amount = 50 } end
+  end
+  for x = -15, 2015 do
+    for y = 3, 15 do wall[#wall + 1] = { x = x, y = y } end
+  end
+  local asked, count = choice_request({ resources = ore, blocked = wall }), 0
+  debug.sethook(function() count = count + 1 end, "", 1000)
+  local job = planning.start(asked)
+  debug.sethook()
+  if #job.jobs ~= 3 then return "it doesn't try long wires" end
+  if count > 25000 then return "it takes " .. count .. " thousand instructions" end
+end)
+
+test("the check for long wires stops at the first short gap", function()
+  -- A wall between two long rows of ore. Comparing all of their tiles would take millions of steps.
+  local ore, wall = {}, {}
+  for x = 1, 2000 do
+    for _, y in ipairs({ 0, 8 }) do ore[#ore + 1] = { x = x, y = y, name = "iron-ore", amount = 50 } end
+  end
+  for x = -15, 2015 do wall[#wall + 1] = { x = x, y = 4 } end
+  local asked, count = choice_request({ resources = ore, blocked = wall }), 0
+  debug.sethook(function() count = count + 1 end, "", 1000)
+  local job = planning.start(asked)
+  debug.sethook()
+  if #job.jobs ~= 2 then return "it tries long wires" end
+  if count > 15000 then return "it takes " .. count .. " thousand instructions" end
+end)
+
 test("the automatic pole for wells: few small ones, or substations with beacons", function()
   -- With beacons all around, substations leave more room for them than many small poles.
   local wells_close = { { x = 0.5, y = 0.5, rate = 10 }, { x = 6.5, y = 0.5, rate = 10 } }
