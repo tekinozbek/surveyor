@@ -13,8 +13,9 @@ It works with and without Space Age.
 3. Change the options until you like the plan.
 4. Click **Approve** to place ghosts. Trees and rocks in the way are marked for removal.
 
-You see the equipment that you can already make. If you can't make any drill, belt or pole that works
-here, you see all of them, so that you can still plan. Oil needs a pumpjack that you can make.
+You see the equipment that you can already make and that can be built on this planet. If you can't
+make any drill, belt or pole that works here yet, you see all that could, so that you can still
+plan. Oil needs a pumpjack that you can make.
 
 ## Ore
 

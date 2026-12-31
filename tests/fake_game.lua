@@ -32,7 +32,7 @@ local function entity_prototype(name, kind, fields)
     effect_receiver = MISSING, drops_full_belt_stacks = MISSING, related_underground_belt = MISSING,
     vector_to_place_result = MISSING, resource_category = MISSING, allowed_effects = MISSING,
     allowed_module_categories = MISSING, module_inventory_size = MISSING, fluidbox_prototypes = {},
-    fluid_energy_source_prototype = MISSING,
+    fluid_energy_source_prototype = MISSING, surface_conditions = MISSING,
   }
   for key, value in pairs(fields) do base[key] = value end
   return strict(name, base)
@@ -146,7 +146,7 @@ function fake.new()
     items[name] = strict(name, { name = name, type = "module", hidden = false, category = "any", module_effects = effects })
   end
 
-  local world = { entities = {}, water = {}, drawn = {}, texts = {}, locked = {}, uncharted = {}, draw_limit = math.huge }
+  local world = { properties = { pressure = 1000 }, entities = {}, water = {}, drawn = {}, texts = {}, locked = {}, uncharted = {}, draw_limit = math.huge }
 
   local recipes = setmetatable({}, { __index = function(_, name)
     if not entities[name] and not items[name] then return nil end
@@ -181,7 +181,7 @@ function fake.new()
   end
 
   local surface = strict("surface", {
-    index = 1, valid = true,
+    index = 1, valid = true, get_property = function(name) return world.properties[name] end,
     find_entities_filtered = function(filter)
       local x0, y0, x1, y1 = corners(filter.area)
       local kinds = type(filter.type) == "string" and { filter.type } or filter.type

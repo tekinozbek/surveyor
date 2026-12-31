@@ -71,7 +71,7 @@ local function get_options(player, current)
     if not equipment.contains(current.machine_modules, chosen[slot]) then chosen[slot] = equipment.no_module end
   end
   if not equipment.contains(menu.beacons_each, options.beacons_each) then options.beacons_each = "none" end
-  current.beacons = current.is_well and equipment.beacons(player.force, options.jack) or {}
+  current.beacons = current.is_well and equipment.beacons(player.force, options.jack, get_surface(current)) or {}
   current.modules = {}
   if #current.beacons > 0 then
     if not equipment.contains(current.beacons, options.beacon) then
@@ -89,21 +89,22 @@ local function get_options(player, current)
 end
 
 local function find_equipment(player, current)
-  local force, category = player.force, prototypes.entity[current.target].resource_category
+  local force, surface = player.force, get_surface(current)
+  local category = prototypes.entity[current.target].resource_category
   local needs_fluid = survey.required_fluid(current.target) ~= nil
   current.is_well = survey.is_well(current.target)
   for _, name in ipairs(current.allow_mixed and current.solids or {}) do
     needs_fluid = needs_fluid or survey.required_fluid(name) ~= nil
   end
   if current.is_well then
-    current.drills = equipment.jacks(force, category)
+    current.drills = equipment.jacks(force, category, surface)
   else
-    current.drills = equipment.drills(force, category, needs_fluid)
+    current.drills = equipment.drills(force, category, needs_fluid, surface)
   end
-  current.belts = equipment.belts(force)
-  current.poles = equipment.poles(force)
+  current.belts = equipment.belts(force, surface)
+  current.poles = equipment.poles(force, surface)
   if #current.drills == 0 or #current.belts == 0 or #current.poles == 0 then return false end
-  current.pipe = (needs_fluid or current.is_well) and equipment.pipe(force) or nil
+  current.pipe = (needs_fluid or current.is_well) and equipment.pipe(force, surface) or nil
   if (needs_fluid or current.is_well) and not current.pipe then return false end
   current.needs_fluid = needs_fluid
   current.needs_research = needs_fluid and not force.mining_with_fluid
@@ -172,7 +173,7 @@ local function make_request(player, current, options)
   local poles = drill.electric and get_poles(current, options) or {}
   local request, scope = survey.request(
     surface, current.area, current.target, current.allow_mixed and current.solids or nil, drill,
-    equipment.belt(force, options.belt, options.drill), poles, current.pipe, old_force(player, current), force, current.scope)
+    equipment.belt(force, options.belt, options.drill, surface), poles, current.pipe, old_force(player, current), force, current.scope)
   if not request then return nil, scope end
   request.goal, request.direction = options.goal, options.direction
   request.limit_to_belt = options.limit_to_belt
@@ -272,7 +273,7 @@ function session.start(player, surface, area)
   for _, name in ipairs(found) do
     if not survey.is_well(name) then
       local category, fluid = prototypes.entity[name].resource_category, survey.required_fluid(name)
-      if #equipment.drills(player.force, category, fluid ~= nil) == 0 then
+      if #equipment.drills(player.force, category, fluid ~= nil, surface) == 0 then
         is_locked = true
       elseif counts[name] <= MAX_ORE_TILES then
         ores[#ores + 1], solids[#solids + 1], tiles = name, name, tiles + counts[name]
@@ -281,7 +282,7 @@ function session.start(player, surface, area)
       end
     elseif counts[name] > MAX_WELLS then
       tell("surveyor-message.too-many-wells", MAX_WELLS)
-    elseif #equipment.jacks(player.force, prototypes.entity[name].resource_category) == 0 then
+    elseif #equipment.jacks(player.force, prototypes.entity[name].resource_category, surface) == 0 then
       is_locked = true
     else
       ores[#ores + 1] = name

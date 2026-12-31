@@ -28,12 +28,21 @@ local function can_craft(force, prototype)
   return item ~= nil and has_item_recipe(force, item)
 end
 
--- Names of the usable entities of a type, weakest first. If the force can't craft
+-- Some entities can only be built on some planets. surface: nil for anywhere.
+local function can_be_built_on(prototype, surface)
+  for _, condition in ipairs(surface and prototype.surface_conditions or {}) do
+    local value = surface.get_property(condition.property)
+    if value < condition.min or value > condition.max then return false end
+  end
+  return true
+end
+
+-- Names of the usable entities of a type for this surface, weakest first. If the force can't craft
 -- any of them yet, returns all of them, so the menu is never empty, unless `only_craftable`.
-local function list(force, entity_type, usable, strength, only_craftable)
+local function list(force, surface, entity_type, usable, strength, only_craftable)
   local known, craftable = {}, {}
   for name, prototype in pairs(prototypes.get_entity_filtered({ { filter = "type", type = entity_type } })) do
-    if not prototype.hidden and item_for(prototype) and usable(prototype) then
+    if not prototype.hidden and item_for(prototype) and usable(prototype) and can_be_built_on(prototype, surface) then
       known[#known + 1] = name
       if can_craft(force, prototype) then craftable[#craftable + 1] = name end
     end
@@ -84,28 +93,28 @@ local function fluid_ports(prototype, flow)
 end
 
 -- needs_fluid: the ore can only be mined with a fluid.
-function equipment.drills(force, resource_category, needs_fluid)
-  return list(force, "mining-drill", function(prototype)
+function equipment.drills(force, resource_category, needs_fluid, surface)
+  return list(force, surface, "mining-drill", function(prototype)
     return is_plannable_drill(prototype) and prototype.resource_categories[resource_category]
       and (not needs_fluid or fluid_ports(prototype, "input") ~= nil)
   end, function(prototype) return prototype.mining_speed end)
 end
 
 -- Pumpjacks, or anything else that works a well. Empty if the force can't make any yet.
-function equipment.jacks(force, resource_category)
-  return list(force, "mining-drill", function(prototype)
+function equipment.jacks(force, resource_category, surface)
+  return list(force, surface, "mining-drill", function(prototype)
     return is_square(prototype) and is_positive(prototype.mining_speed)
       and prototype.resource_categories[resource_category] and fluid_ports(prototype, "output") ~= nil
   end, function(prototype) return prototype.mining_speed end, true)
 end
 
-function equipment.belts(force)
-  return list(force, "transport-belt", function(prototype) return is_positive(prototype.belt_speed) end, function(prototype) return prototype.belt_speed end)
+function equipment.belts(force, surface)
+  return list(force, surface, "transport-belt", function(prototype) return is_positive(prototype.belt_speed) end, function(prototype) return prototype.belt_speed end)
 end
 
 -- Sorted by size, then by reach: small, medium, big, substation.
-function equipment.poles(force)
-  return list(force, "electric-pole", function(prototype)
+function equipment.poles(force, surface)
+  return list(force, surface, "electric-pole", function(prototype)
     return is_square(prototype) and is_positive(prototype.get_supply_area_distance())
       and is_positive(prototype.get_max_wire_distance())
   end, function(prototype) return prototype.tile_width * 1000 + prototype.get_supply_area_distance() end)
@@ -268,10 +277,10 @@ function equipment.default_module(names)
 end
 
 -- Beacons that the force can make and has modules for, for this machine, weakest first.
-function equipment.beacons(force, machine_name)
+function equipment.beacons(force, machine_name, surface)
   local receiver = prototypes.entity[machine_name].effect_receiver
   if not (receiver and receiver.uses_beacon_effects) then return {} end
-  return list(force, "beacon", function(prototype)
+  return list(force, surface, "beacon", function(prototype)
     return is_square(prototype) and can_craft(force, prototype) and equipment.module_slots(prototype.name) > 0
       and #equipment.modules(force, prototype.name, machine_name) > 0
   end, function(prototype) return prototype.distribution_effectivity end)
@@ -316,9 +325,9 @@ end
 
 -- The pipe to use, or nil if there is none. Other mods can add more kinds, so prefer the
 -- plain ones.
-function equipment.pipe(force)
+function equipment.pipe(force, surface)
   local function pick(kind, usable)
-    local names = list(force, kind, usable, function() return 0 end)
+    local names = list(force, surface, kind, usable, function() return 0 end)
     return contains(names, kind) and kind or names[1]
   end
   local name = pick("pipe", function() return true end)
@@ -332,11 +341,11 @@ function equipment.pipe(force)
 end
 
 -- Some drills put full stacks on the belt, which then carries more per second.
-function equipment.belt(force, name, drill_name)
+function equipment.belt(force, name, drill_name, surface)
   local prototype = prototypes.entity[name]
   local underground = prototype.related_underground_belt
   local stack = prototypes.entity[drill_name].drops_full_belt_stacks and 1 + force.belt_stack_size_bonus or 1
-  if underground and not (item_for(underground) and can_craft(force, underground)) then underground = nil end
+  if underground and not (can_craft(force, underground) and can_be_built_on(underground, surface)) then underground = nil end
   return {
     name = name, throughput = prototype.belt_speed * ITEMS_PER_BELT_TILE * TICKS_PER_SECOND * stack,
     underground = underground and underground.name,

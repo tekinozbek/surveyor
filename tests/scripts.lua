@@ -473,6 +473,26 @@ test("ore that no drill can mine is left out, and the rest can be planned", func
   assert(not session() and world.texts[#world.texts] == "surveyor-message.no-equipment")
 end)
 
+test("equipment that can't be built on this planet is not offered", function()
+  local world = fake.new()
+  for _, name in ipairs({ "burner-mining-drill", "underground-belt", "pumpjack" }) do
+    world.prototypes[name].surface_conditions = { { property = "pressure", min = 10, max = 5000 } }
+  end
+  patch(world, "iron-ore", 0, 0, 9)
+  world.add("crude-oil", 30, 0, 1500)
+  world.select(-12, -12, 12, 12)
+  assert(world.find("drill", "burner-mining-drill"), "not offered where it can be built")
+  world.click("cancel")
+  world.properties.pressure = 0
+  world.select(-12, -12, 12, 12)
+  assert(not world.find("drill", "burner-mining-drill") and world.find("drill", "electric-mining-drill"))
+  world.run()
+  assert(session().plan and count(session().plan, "underground-belt") == 0)
+  world.click("cancel")
+  world.select(28, -2, 32, 2)
+  assert(not session() and world.texts[#world.texts] == "surveyor-message.no-equipment")
+end)
+
 test("a drill without the bonus from mining research gets none", function()
   local world = fake.new()
   local equipment = require("scripts.equipment")
