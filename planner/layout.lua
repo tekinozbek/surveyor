@@ -63,13 +63,16 @@ local WEIGHTS = {
   economy = { output = 0.2, coverage = 3.0, drills = 1.00, belts = 0.10 },
 }
 
--- What Auto goes by. With few drills it should still reach all the ore, so there a single tile is
--- worth more than one more drill. lasting: see auto.output_of.
+-- What Auto goes by. lasting: see auto.output_of.
 local AUTO_WEIGHTS = {
   default = { output = 1.0, coverage = 1.5, drills = 0.35, belts = 0.05, lasting = 0.75 },
   output = { output = 3.0, coverage = 1.0, drills = 0.10, belts = 0.02, lasting = 0.5 },
-  economy = { lasting = 1, output = 0.2, coverage = 13.5, drills = 1.00, belts = 0.01, exit = 0.5, small = 0.3, island = 0.01, by_tiles = true },
+  economy = { lasting = 1, output = 0.2, drills = 1.00, belts = 0.01, exit = 0.5, small = 0.3, island = 0.01, by_tiles = true },
 }
+
+-- With few drills Auto should still reach all the ore, so there a single tile is worth this many
+-- drills. The price of a drill, in tiles, grows with its size.
+local DRILLS_FOR_TILE = 1.5
 
 -- A drill must reach ore on at least this share of its mining area.
 local MIN_ORE_SHARE = 0.12
@@ -591,6 +594,13 @@ local function measure(job, field, drills, has_room, is_quick)
     coverage = covered / job.total_amount, missed_ore = job.total_amount - covered,
     covered_tiles = tiles, ore_tiles = job.total_tiles,
   }
+end
+
+local function auto_weights(job, goal)
+  local weights = {}
+  for name, value in pairs(AUTO_WEIGHTS[goal or job.goal]) do weights[name] = value end
+  weights.coverage = weights.coverage or DRILLS_FOR_TILE * weights.drills * job.spec.size * job.spec.size
+  return weights
 end
 
 local function score(job, stats, weights)
@@ -1201,7 +1211,7 @@ local AUTO_TOOLS = { measure = measure, build_plan = build_plan, start_pipes = s
 
 -- Works on the Auto layout. Returns how much work it was.
 local function step_auto(job, turn)
-  turn.auto = turn.auto or auto.start(job, AUTO_WEIGHTS[job.goal], job.goal == "output" and AUTO_WEIGHTS.default or nil)
+  turn.auto = turn.auto or auto.start(job, auto_weights(job), job.goal == "output" and auto_weights(job, "default") or nil)
   local is_done, spent = auto.step(job, turn.auto, AUTO_TOOLS)
   if is_done then
     table.remove(job.turns, 1)
@@ -1216,14 +1226,15 @@ end
 
 -- The plan for the Auto style: its own, or that of another style if that is better.
 local function pick_auto(job)
+  local weights = auto_weights(job)
   local function entry(plan)
-    return { plan = plan, value = score(job, plan.stats, AUTO_WEIGHTS[job.goal]), is_shut = plan.is_shut, is_island = plan.is_island }
+    return { plan = plan, value = score(job, plan.stats, weights), is_shut = plan.is_shut, is_island = plan.is_island }
   end
   local own = job.plans.auto
   local best = own and entry(own)
   for _, style in ipairs(layout.styles) do
     local plan = job.plans[style]
-    if style ~= "auto" and plan and auto.is_better(entry(plan), best, AUTO_WEIGHTS[job.goal]) then best = entry(plan) end
+    if style ~= "auto" and plan and auto.is_better(entry(plan), best, weights) then best = entry(plan) end
   end
   if not best or best.plan == own then return own end
   local copy = { made_from = best.plan.style }
@@ -1309,7 +1320,7 @@ end
 -- Is `plan` better than `other`, a plan of the same style and patch for another pole? job,
 -- other_job: the jobs that they come from. other: can be nil.
 function layout.is_better(job, plan, other_job, other)
-  local weights = (plan.style == "auto" and AUTO_WEIGHTS or WEIGHTS)[job.goal]
+  local weights = plan.style == "auto" and auto_weights(job) or WEIGHTS[job.goal]
   local function entry(from, own)
     return {
       value = score(from, own.stats, weights) - auto.price_of_poles(from, own.stats.poles, weights),

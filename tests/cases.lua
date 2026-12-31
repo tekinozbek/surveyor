@@ -957,6 +957,25 @@ test("Auto reaches all ore with few drills, on real patch 119", function()
   end
 end)
 
+test("Auto reaches a lone tile of ore with few drills, whatever their size", function()
+  for _, name in ipairs({ "burner", "electric", "big" }) do
+    for _, x in ipairs({ 16, 20, 24 }) do
+      local asked = request({
+        resources = support.patch(function(a, b) return a >= 1 and a <= 10 and b >= 1 and b <= 10 or a == x and b == 5 end),
+        drill = support.drills[name], goal = "economy", direction = "auto",
+      })
+      local auto, most = nil, 0
+      for _, plan in ipairs(layout.plan(asked).plans) do
+        if plan.style == "auto" then auto = plan end
+        if not plan.is_shut and not plan.is_island then most = math.max(most, plan.stats.covered_tiles) end
+      end
+      if auto.stats.covered_tiles < most then
+        return name .. ", tile at " .. x .. ": reaches " .. auto.stats.covered_tiles .. " tiles, not " .. most
+      end
+    end
+  end
+end)
+
 test("Auto leads belts around a wall", function()
   -- A wall on the side where the belts leave, thicker than an underground belt can pass.
   local wall = {}
