@@ -460,6 +460,14 @@ test("a big rock that can't be removed counts once", function()
   assert(asked == 1 and said[1] == "surveyor-message.not-removed" and said[2] == 1, "asked " .. asked .. " times")
 end)
 
+test("a drill without the bonus from mining research gets none", function()
+  local world = fake.new()
+  local equipment = require("scripts.equipment")
+  assert(math.abs(equipment.drill(world.force, "electric-mining-drill").productivity - 0.1) < 1e-9)
+  world.prototypes["electric-mining-drill"].uses_force_mining_productivity_bonus = false
+  assert(equipment.drill(world.force, "electric-mining-drill").productivity == 0)
+end)
+
 test("an old plan that can't be approved doesn't say that it removes anything", function()
   local world = with_old_outpost()
   world.select(-12, -12, 12, 12)

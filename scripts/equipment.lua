@@ -164,7 +164,8 @@ local function add_performance(machine, force, prototype, modules)
   local filled = fill_slots(modules)
   machine.modules = filled
   machine.speed = prototype.mining_speed * (1 + limited(own_effect(prototype, filled, "speed")))
-  machine.productivity = force.mining_drill_productivity_bonus + limited(own_effect(prototype, filled, "productivity"))
+  local research = prototype.uses_force_mining_productivity_bonus ~= false and force.mining_drill_productivity_bonus or 0
+  machine.productivity = research + limited(own_effect(prototype, filled, "productivity"))
   return machine
 end
 

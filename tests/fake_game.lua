@@ -66,6 +66,7 @@ local function drill(name, size, radius, speed, electric, vector, boxes)
     tile_width = size, tile_height = size, mining_speed = speed, vector_to_place_result = vector,
     resource_categories = { ["basic-solid"] = true }, get_mining_drill_radius = function() return radius end,
     electric_energy_source_prototype = electric and {} or MISSING, fluidbox_prototypes = boxes or {},
+    uses_force_mining_productivity_bonus = true,
   })
 end
 
