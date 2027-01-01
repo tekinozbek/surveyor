@@ -1,4 +1,24 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.3
+Date: 2026-12-31
+  Changes:
+    - You get a message in the chat if some ghosts can't be placed, or if something in the way can't
+      be marked for removal.
+    - If no drill can mine one of the selected ores, you can still plan the others.
+    - The menu only offers equipment that can be built on the planet.
+    - Clearer texts in the menu, for example about what Destroy entities removes.
+  Bugfixes:
+    - Fixed that Destroy entities also removed drills and pumpjacks that can't mine the selected ore
+      or oil, even if they were not in the way.
+    - Fixed pumpjacks with no room for a pipe. They are now left out, and the menu says so.
+    - Fixed that the goal Fewest drills could leave out some ore with big mining drills.
+    - Fixed that the game could freeze for a moment when the Auto power pole was used on ore that is
+      split by water or something else.
+    - Fixed an error in the Auto layout with modded drills of one tile.
+    - Fixed that the output was too high for modded drills that don't use the mining productivity
+      research.
+    - Fixed that the preview did not show every pipe connection of some modded pumpjacks.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.2
 Date: 2026-12-29
   Features:
